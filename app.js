@@ -222,7 +222,7 @@ const mapLinks = (lat, lon) => {
     + link(`https://maps.apple.com/?ll=${point}&q=${point}`, "pin", "Apple Mapy");
 };
 const FOOT = '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">'
-  + "© OpenStreetMap contributors (ODbL)</a>";
+  + "© OpenStreetMap contributors (ODbL)</a> · OpenFreeMap © OpenMapTiles";
 const coordsRow = (lat, lon, big) => {
   const text = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
   return `<div class="coords${big ? " big" : ""}"><strong>${text}</strong>`
@@ -388,7 +388,7 @@ function renderPick() {
   if (item) body += wikiBlock(item);
 
   body += '<div class="actions">';
-  if (item) body += link(item.osm, "external", "OpenStreetMap");
+  if (item && item.osm) body += link(item.osm, "external", "OpenStreetMap");
   if (item && item.name) {
     const near = place ? place.name : areas.length ? areas[0].name : "";
     const words = [item.name, near === item.name ? "" : near].join(" ").trim();

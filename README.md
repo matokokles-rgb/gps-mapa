@@ -75,6 +75,8 @@ je signál; bez signálu ostane starý). Prvé zistenie polohy môže bez signá
 
 ## Internet a súkromie
 - Keď je miesto v balíku, súradnice sa pri hľadaní nikam neposielajú.
+- Mimo balíka sa vodné toky berú z mapových dlaždíc OpenFreeMap (https://openfreemap.org,
+  © OpenMapTiles, údaje OpenStreetMap). Služba sa dozvie, ktorý štvorec mapy appka sťahuje.
 - Mimo balíka (so signálom) sa súradnice ťuknutia pošlú službe Overpass (overpass.private.coffee, náhradne overpass-api.de; objekty na mieste vrátane
   vodných tokov) a službe Nominatim (obec). Pravidlá služby Nominatim
  

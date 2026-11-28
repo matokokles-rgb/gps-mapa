@@ -6,6 +6,10 @@ const Lookup = (() => {
   const RIVER_REACH = 150;
   const ADDRESS_REACH = 60;
   const ON_LINE = 12;         // do tejto vzdialenosti si tukol priamo na ciaru
+  const TILES = "https://tiles.openfreemap.org/planet";
+  const TILE_ZOOM = 14;
+  const TILE_REACH = 500;     // okolie bodu pre vodne toky z dlazdic (smer toku a sipky)
+  const NEAR_WATER = 30;      // do tejto vzdialenosti od ciary toku si tukol na vodu
   const ON_WATER = 20;        // vodny tok je siroky a ciara v mape je v jeho strede
   // skusaju sa v tomto poradi; ked prvy neodpovie, pride na rad dalsi
   const OVERPASS = ["https://overpass.private.coffee/api/interpreter",
@@ -560,10 +564,176 @@ const Lookup = (() => {
     return fromElements(data.elements || [], lat, lon);
   }
 
-  /* Z internetu: co je na mieste (Overpass) a v ktorej obci to je (Nominatim). */
+  /* ---------- vodne toky z mapovych dlazdic (OpenFreeMap) ---------- */
+  /* Rozbali spravu protobuf na zoznam [cislo pola, hodnota]. */
+  function fields(bytes) {
+    const out = [];
+    let at = 0;
+    const varint = () => {
+      let value = 0;
+      let scale = 1;
+      let byte;
+      do {
+        byte = bytes[at++];
+        value += (byte & 127) * scale;
+        scale *= 128;
+      } while (byte & 128);
+      return value;
+    };
+    while (at < bytes.length) {
+      const key = varint();
+      const wire = key & 7;
+      if (wire === 0) out.push([key >>> 3, varint()]);
+      else if (wire === 2) {
+        const length = varint();
+        out.push([key >>> 3, bytes.subarray(at, at += length)]);
+      } else at += wire === 1 ? 8 : 4;      // desatinne cisla appka nepotrebuje
+    }
+    return out;
+  }
+
+  function packed(bytes) {
+    const out = [];
+    let value = 0;
+    let scale = 1;
+    bytes.forEach((byte) => {
+      value += (byte & 127) * scale;
+      scale *= 128;
+      if (!(byte & 128)) {
+        out.push(value);
+        value = 0;
+        scale = 1;
+      }
+    });
+    return out;
+  }
+
+  /* Vodne toky a vodne plochy z jednej dlazdice (format Mapbox Vector Tile). */
+  function decodeTile(buffer, tileX, tileY) {
+    const text = new TextDecoder();
+    const found = [];
+    const size = 2 ** TILE_ZOOM;
+    fields(new Uint8Array(buffer)).forEach(([number, layer]) => {
+      if (number !== 3) return;
+      const parts = fields(layer);
+      const all = (wanted) => parts.filter(([n]) => n === wanted).map(([, value]) => value);
+      const name = text.decode(all(1)[0]);
+      if (name !== "waterway" && name !== "water") return;
+      const keys = all(3).map((k) => text.decode(k));
+      const values = all(4).map((v) => {
+        const entry = fields(v)[0];
+        return entry && entry[0] === 1 ? text.decode(entry[1]) : entry && entry[1];
+      });
+      const extent = all(5)[0] || 4096;
+      const point = (x, y) => [
+        Math.atan(Math.sinh(Math.PI * (1 - 2 * (tileY + y / extent) / size))) * 180 / Math.PI,
+        (tileX + x / extent) / size * 360 - 180,
+      ];
+      all(2).forEach((feature) => {
+        const data = Object.fromEntries(fields(feature));
+        const type = data[3];
+        if (type !== (name === "water" ? 3 : 2) || !data[4]) return;
+        const properties = {};
+        const pairs = data[2] ? packed(data[2]) : [];
+        for (let i = 0; i + 1 < pairs.length; i += 2) properties[keys[pairs[i]]] = values[pairs[i + 1]];
+        const commands = packed(data[4]);
+        const lines = [];
+        let x = 0;
+        let y = 0;
+        let line = null;
+        for (let i = 0; i < commands.length;) {
+          const command = commands[i] & 7;
+          let count = Math.floor(commands[i++] / 8);
+          if (command === 7) {              // uzavretie obrysu plochy
+            if (line) line.push(line[0]);
+            continue;
+          }
+          while (count--) {
+            const dx = commands[i++];
+            const dy = commands[i++];
+            x += dx % 2 ? -(dx + 1) / 2 : dx / 2;
+            y += dy % 2 ? -(dy + 1) / 2 : dy / 2;
+            if (command === 1) lines.push(line = [point(x, y)]);
+            else line.push(point(x, y));
+          }
+        }
+        found.push({ layer: name, className: properties.class,
+          name: properties["name:sk"] || properties.name || null, lines });
+      });
+    });
+    return found;
+  }
+
+  let tilePattern = null;
+
+  async function tile(x, y) {
+    return Store.cached(`ofm:${TILE_ZOOM}/${x}/${y}`, async () => {
+      if (!tilePattern) tilePattern = (await getJson(TILES, 8000)).tiles[0];
+      const url = tilePattern.replace("{z}", TILE_ZOOM).replace("{x}", x).replace("{y}", y);
+      try {
+        const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+        if (!response.ok) throw new Error(`server odpovedal chybou ${response.status}`);
+        return decodeTile(await response.arrayBuffer(), x, y);
+      } catch (error) {
+        tilePattern = null;                 // nabuduce si adresu vypyta znova
+        throw error;
+      }
+    });
+  }
+
+  /* Voda priamo pod tuknutim: tok, pripadne plocha pomenovana po toku. Prazdne pole = nie je tu. */
+  async function waterAt(lat, lon) {
+    const size = 2 ** TILE_ZOOM;
+    const column = (x) => Math.floor((x + 180) / 360 * size);
+    const row = (y) => Math.floor((1 - Math.asinh(Math.tan(rad(y))) / Math.PI) / 2 * size);
+    const high = TILE_REACH / 110540;
+    const wide = TILE_REACH / (111320 * Math.cos(rad(lat)));
+    const wanted = [];
+    for (let x = column(lon - wide); x <= column(lon + wide); x++) {
+      for (let y = row(lat + high); y <= row(lat - high); y++) wanted.push(tile(x, y));
+    }
+    const features = (await Promise.all(wanted)).flat();
+    const records = features.filter((f) => f.layer === "waterway").map((f, number) => ({
+      kind: "way", number, shape: 1, size: 0, lines: f.lines,
+      tags: f.name ? { waterway: f.className, name: f.name } : { waterway: f.className },
+    }));
+    const area = features.find((f) => f.layer === "water" && insideRings(lat, lon, f.lines));
+    let best = null;
+    records.forEach((record) => {
+      const metres = toLines(lat, lon, record.lines);
+      const named = Boolean(record.tags.name);
+      // sirsia voda: ked si v ploche, plati aj vzdialenejsia stredova ciara
+      if (metres > (area ? RIVER_REACH * 3 : NEAR_WATER)) return;
+      if (!best || (named && !best.named) || (named === best.named && metres < best.metres)) {
+        best = { record, metres, named };
+      }
+    });
+    let item;
+    if (best) {
+      const { record } = best;
+      item = makeItem("way", record.number, record.tags, area ? 0 : best.metres, Boolean(area),
+        { type: "line", lines: record.lines });
+    } else if (area) {
+      item = makeItem("way", 0, { natural: "water", water: area.className }, 0, true,
+        { type: "polygon", lines: area.lines });
+    } else return [];
+    item.id = `tile/${lat.toFixed(5)},${lon.toFixed(5)}`;
+    item.osm = null;                        // dlazdice nenesu cislo objektu v OpenStreetMap
+    item.metres = area ? 0 : best.metres;
+    return addFlow([item], records, lat, lon);
+  }
+
+  /* Z internetu: voda z dlazdic, ostatne objekty z Overpass, obec z Nominatim. */
   async function quick(lat, lon, wanted) {
-    const [objects, address] = await Promise.allSettled(
-      [around(lat, lon, wanted), reverse(lat, lon, wanted)]);
+    const [water, town] = await Promise.allSettled(
+      [waterAt(lat, lon), reverse(lat, lon, wanted)]);
+    if (water.status === "fulfilled" && water.value.length) {
+      // na vodu netreba cakat na pomaly server s objektmi
+      const known = town.status === "fulfilled" ? town.value : { areas: [], place: null };
+      return { areas: known.areas, place: known.place, items: water.value };
+    }
+    const [objects] = await Promise.allSettled([around(lat, lon, wanted)]);
+    const address = town;
     const base = address.status === "fulfilled" ? address.value : { items: [], areas: [], place: null };
     if (objects.status === "fulfilled") {
       // nic priamo pri bode: vzdialeny objekt z Nominatim sa za toto miesto nevydava
