@@ -1,0 +1,538 @@
+// Co je na mieste, najblizsie miesta a rieka. Prenesene z objekty.py, miesta.py a reky.py.
+// Z balika sa hlada priamo v telefone. Internet (Nominatim, Wikipedia) iba ked je signal.
+"use strict";
+
+const Lookup = (() => {
+  const RIVER_REACH = 150;
+  const ADDRESS_REACH = 60;
+  const PLACE_RADIUS = 5000;
+  const RIVER_RADIUS = 10000;
+  const STREAM_RADIUS = 2000;
+  const KIND_NAMES = { river: "rieka", stream: "potok", canal: "kanál" };
+  const LANGUAGES = [["sk", "slovensky"], ["cs", "česky"], ["sl", "po slovinsky"], ["en", "po anglicky"]];
+  const DIRECTIONS = ["sever", "severovýchod", "východ", "juhovýchod",
+    "juh", "juhozápad", "západ", "severozápad"];
+
+  /* ---------- geometria ---------- */
+  const rad = (degrees) => degrees * Math.PI / 180;
+
+  function distance(lat1, lon1, lat2, lon2) {
+    const h = Math.sin(rad(lat2 - lat1) / 2) ** 2
+      + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lon2 - lon1) / 2) ** 2;
+    return 12742000 * Math.asin(Math.sqrt(Math.min(1, h)));
+  }
+
+  function direction(fromLat, fromLon, toLat, toLon) {
+    const a = rad(fromLat);
+    const b = rad(toLat);
+    const d = rad(toLon - fromLon);
+    const y = Math.sin(d) * Math.cos(b);
+    const x = Math.cos(a) * Math.sin(b) - Math.sin(a) * Math.cos(b) * Math.cos(d);
+    const bearing = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+    return DIRECTIONS[Math.floor((bearing + 22.5) / 45) % 8];
+  }
+
+  function formatDistance(metres) {
+    if (metres < 995) return `${Math.round(metres / 10) * 10} m`;
+    return `${(metres / 1000).toFixed(1).replace(".", ",")} km`;
+  }
+  const metresText = (metres) => metres < 100 ? `${Math.round(metres)} m` : formatDistance(metres);
+
+  /* Vrati {metres, segment, point} pre lomenu ciaru, alebo null. */
+  function nearestOnLine(lat, lon, line) {
+    const sx = 111320 * Math.cos(rad(lat));
+    const sy = 110540;
+    let best = null;
+    for (let i = 0; i + 1 < line.length; i++) {
+      const a = line[i];
+      const b = line[i + 1];
+      const ax = (a[1] - lon) * sx;
+      const ay = (a[0] - lat) * sy;
+      const dx = (b[1] - lon) * sx - ax;
+      const dy = (b[0] - lat) * sy - ay;
+      const length = dx * dx + dy * dy;
+      const t = length === 0 ? 0 : Math.max(0, Math.min(1, -(ax * dx + ay * dy) / length));
+      const metres = Math.hypot(ax + t * dx, ay + t * dy);
+      if (!best || metres < best.metres) {
+        best = { metres, segment: i, point: [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])] };
+      }
+    }
+    return best;
+  }
+
+  const toLines = (lat, lon, lines) => lines.reduce((best, line) => {
+    const found = nearestOnLine(lat, lon, line);
+    return found ? Math.min(best, found.metres) : best;
+  }, Infinity);
+
+  function insideRings(lat, lon, lines) {
+    let inside = false;
+    lines.forEach((line) => {
+      for (let i = 0; i + 1 < line.length; i++) {
+        const [y1, x1] = line[i];
+        const [y2, x2] = line[i + 1];
+        if ((y1 > lat) !== (y2 > lat) && lon < x1 + (lat - y1) * (x2 - x1) / (y2 - y1)) inside = !inside;
+      }
+    });
+    return inside;
+  }
+
+  /* ---------- vyklad znaciek ---------- */
+  const has = (tags, key) => tags[key] !== undefined && tags[key] !== "no";
+  const own = (table, key) => Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
+
+  function classify(tags) {
+    let key = T.TYPE_KEYS.find((k) => has(tags, k)) || null;
+    if (tags.building === "church" || tags.building === "chapel") key = "building";
+    if (tags.natural === "water" && tags.water) key = "water";
+    if (key === null) {
+      if (has(tags, "bridge")) return { key: "bridge", value: "yes", label: "most", icon: "bridge" };
+      return { key: "", value: "", label: "objekt", icon: "info" };
+    }
+    const value = tags[key];
+    let label = own(own(T.TYPES, key) || {}, value);
+    if (label === undefined) {
+      const name = own(T.KEY_NAMES, key) || key;
+      label = value === "yes" ? name : `${name} (${String(value).replace(/_/g, " ")})`;
+    }
+    if ((key === "highway" || key === "railway") && has(tags, "bridge")) {
+      return { key, value, label: `most – ${label}`, icon: "bridge" };
+    }
+    let icon = "info";
+    if (key === "waterway" || key === "water" || ["water", "spring", "waterfall"].includes(value)) icon = "waves";
+    else if (value === "bridge") icon = "bridge";
+    else if (["highway", "railway", "aeroway", "aerialway"].includes(key)) icon = "route";
+    else if (["building", "amenity", "shop", "craft", "office"].includes(key)) icon = "house";
+    else if (["natural", "landuse", "leisure"].includes(key)) icon = "tree";
+    else if (key === "historic") icon = "star";
+    else if (key === "tourism") icon = "pin";
+    else if (key === "place") icon = "city";
+    return { key, value, label, icon };
+  }
+
+  function detailsOf(tags) {
+    const rows = [];
+    T.DETAILS.forEach(([keys, label, unit]) => {
+      const found = keys.find((k) => tags[k]);
+      if (!found) return;
+      let value = String(tags[found]);
+      let url = null;
+      if (label === "Web") {
+        url = /^https?:\/\//.test(value) ? value : `https://${value}`;
+      } else if (label !== "Popis") {
+        value = value.split(";").map((p) => own(T.VALUES, p.trim()) || p.trim().replace(/_/g, " ")).join(", ");
+        if (unit && /^[\d.,]+$/.test(value)) value += unit;
+      }
+      rows.push({ label, value, url });
+    });
+    const street = [tags["addr:street"] || tags["addr:place"], tags["addr:housenumber"]].filter(Boolean).join(" ");
+    const town = [tags["addr:postcode"], tags["addr:city"]].filter(Boolean).join(" ");
+    const address = [street, town].filter(Boolean).join(", ");
+    if (address) rows.unshift({ label: "Adresa", value: address, url: null });
+    return rows;
+  }
+
+  function makeItem(kind, number, tags, metres, inside, shape) {
+    const type = classify(tags);
+    const name = tags["name:sk"] || tags.name || tags.official_name || null;
+    const others = [];
+    ["name", "name:sl", "name:it", "name:de", "alt_name", "old_name"].forEach((tag) => {
+      const other = tags[tag];
+      if (other && other !== name && !others.includes(other)) others.push(other);
+    });
+    return {
+      id: `${kind}/${number}`,
+      kind, number,
+      osm: `https://www.openstreetmap.org/${kind}/${number}`,
+      name,
+      others: others.join(", "),
+      address: tags["addr:housenumber"]
+        ? [tags["addr:street"] || tags["addr:place"], tags["addr:housenumber"]].filter(Boolean).join(" ") : "",
+      type: type.label,
+      icon: type.icon,
+      inside,
+      distance_text: inside ? "" : metres < 100 ? `${Math.round(metres)} m` : formatDistance(metres),
+      details: detailsOf(tags),
+      wikidata: tags.wikidata || null,
+      wikipedia: tags.wikipedia || null,
+      shape,
+    };
+  }
+
+  function judge(record, lat, lon) {
+    const { kind, number, shape, tags } = record;
+    if (shape === 0) {
+      const metres = distance(lat, lon, record.lines[0][0][0], record.lines[0][0][1]);
+      if (metres > 40) return null;
+      const type = classify(tags);
+      if (!type.key && !tags.name) return null;
+      const item = makeItem(kind, number, tags, metres, false, { type: "point", lines: record.lines });
+      if (T.MINOR.includes(`${type.key}=${type.value}`)) return { rank: [4, metres], item };
+      return { rank: [metres <= 20 ? 0 : 3, metres], item };
+    }
+    const lines = record.lines.filter((line) => line.length > 1);
+    if (!lines.length || (classify(tags).key === "" && !tags.name)) return null;
+    const area = shape === 2;
+    const inside = area && insideRings(lat, lon, lines);
+    const metres = inside ? 0 : toLines(lat, lon, lines);
+    if (!inside && metres > 40) return null;
+    const item = makeItem(kind, number, tags, metres, inside,
+      { type: area ? "polygon" : "line", lines });
+    let rank;
+    if (inside) rank = tags.building !== undefined ? [0, 0] : [2, record.size];
+    else if (!area && metres <= 12) rank = [1, metres];
+    else rank = [3, metres];
+    return { rank, item };
+  }
+
+  function areaEntry(tags) {
+    const name = tags["name:sk"] || tags.name;
+    if (!name) return null;
+    if (tags.boundary === "administrative") {
+      const level = tags.admin_level || "";
+      const kind = own({ 2: "štát", 4: "región", 6: "kraj", 8: "obec",
+        9: "miestna časť", 10: "miestna časť" }, level) || "územie";
+      return { order: [1, /^\d+$/.test(level) ? -Number(level) : 0], name, type: kind };
+    }
+    return { order: [0, 0], name, type: classify(tags).label };
+  }
+
+  function isRegion(tags) {
+    if (["highway", "waterway", "barrier"].some((key) => tags[key] !== undefined)) return false;
+    return ["administrative", "protected_area", "national_park"].includes(tags.boundary)
+      || tags.leisure === "nature_reserve" || classify(tags).key === "boundary";
+  }
+
+  /* ---------- dedina / mesto ---------- */
+  const fold = (text) => String(text).toLocaleLowerCase("sk");
+
+  async function settlement(pack, lat, lon, insidePlace, addresses) {
+    const near = (await Store.part(pack, "places"))
+      .map(([kind, name, names, y, x]) => ({ kind, name, names: names.map(fold),
+        metres: distance(lat, lon, y, x) }))
+      .filter((p) => p.metres <= PLACE_RADIUS);
+    const byDistance = (a, b) => a.metres - b.metres;
+
+    let part = null;
+    const parts = near.filter((p) => own(T.PARTS, p.kind) && p.metres <= T.PARTS[p.kind][1]).sort(byDistance);
+    if (parts.length) {
+      part = { name: parts[0].name, type: T.PARTS[parts[0].kind][0], metres: parts[0].metres };
+    }
+
+    if (insidePlace.length) {
+      const { tags } = insidePlace.sort((a, b) => a.size - b.size)[0];
+      return { place: { name: tags["name:sk"] || tags.name, type: T.SETTLEMENTS[tags.place][0], metres: null }, part };
+    }
+
+    const villages = near.filter((p) => own(T.SETTLEMENTS, p.kind)).sort(byDistance);
+    for (const { tags } of addresses.sort(byDistance)) {
+      for (const key of ["addr:place", "addr:street"]) {
+        const wanted = fold(tags[key] || "");
+        const same = wanted && villages.find((p) => p.names.includes(wanted));
+        if (same) {
+          return { place: { name: same.name, type: T.SETTLEMENTS[same.kind][0], metres: null }, part };
+        }
+      }
+      if (tags["addr:place"]) {
+        return { place: { name: tags["addr:place"], type: "miesto", metres: null }, part };
+      }
+    }
+
+    const weight = (p) => p.metres / T.SETTLEMENTS[p.kind][2];
+    const best = villages.filter((p) => p.metres <= T.SETTLEMENTS[p.kind][1])
+      .sort((a, b) => weight(a) - weight(b))[0];
+    if (!best) return { place: null, part };
+    return { place: { name: best.name, type: T.SETTLEMENTS[best.kind][0], metres: best.metres }, part };
+  }
+
+  const compare = (a, b) => {
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+    }
+    return 0;
+  };
+
+  /* Vsetky objekty v bode a okolo neho z balika. Jeden stvorec staci, ma presah 250 m. */
+  async function details(pack, lat, lon) {
+    const [row, column] = Store.cellOf(pack, lat, lon);
+    const records = await Store.cell(pack, row, column);
+    const high = RIVER_REACH / 110540;
+    const wide = RIVER_REACH / (111320 * Math.cos(rad(lat)));
+    const found = [];
+    const areas = [];
+    const insidePlace = [];
+    const addresses = [];
+    let river = null;
+
+    records.forEach((record) => {
+      const [south, west, north, east] = record.box;
+      if (north < lat - high || south > lat + high || east < lon - wide || west > lon + wide) return;
+      const { kind, shape, tags, lines } = record;
+      if (shape === 2 && own(T.SETTLEMENTS, tags.place) && tags.name && insideRings(lat, lon, lines)) {
+        insidePlace.push({ size: record.size, tags });
+      }
+      if (tags["addr:place"] || tags["addr:street"]) {
+        let metres;
+        if (shape === 0) metres = distance(lat, lon, lines[0][0][0], lines[0][0][1]);
+        else if (insideRings(lat, lon, lines)) metres = 0;
+        else metres = toLines(lat, lon, lines);
+        if (metres <= ADDRESS_REACH) addresses.push({ metres, tags });
+      }
+      if (isRegion(tags)) {
+        if (shape === 2 && insideRings(lat, lon, lines)) {
+          const entry = areaEntry(tags);
+          if (entry) areas.push(entry);
+        }
+        return;
+      }
+      if (kind === "way" && tags.waterway === "river" && tags.name) {
+        const metres = toLines(lat, lon, lines);
+        if (metres <= RIVER_REACH && (!river || metres < river.metres)) river = { metres, tags };
+      }
+      const judged = judge(record, lat, lon);
+      if (judged) found.push(judged);
+    });
+
+    // plochy okolo bodu od najmensej; inde maju prednost objekty s nazvom
+    const key = (f) => [f.rank[0], f.rank[0] !== 2 && f.item.name === null ? 1 : 0, f.rank[1]];
+    const items = [];
+    const seen = new Set();
+    found.sort((a, b) => compare(key(a), key(b))).forEach(({ item }) => {
+      const same = `${item.name}|${item.type}`;
+      if (!seen.has(same)) {                  // cesta rozdelena na useky iba raz
+        seen.add(same);
+        items.push(item);
+      }
+    });
+    if (river) {
+      items.forEach((item) => {
+        if (item.inside && !item.name && item.type === "koryto rieky") {
+          item.name = river.tags.name;
+          item.wikidata = river.tags.wikidata || null;
+          item.wikipedia = river.tags.wikipedia || null;
+        }
+      });
+    }
+    let unique = [];
+    const names = new Set();
+    areas.sort((a, b) => compare(a.order, b.order)).forEach((area) => {
+      if (!names.has(area.name)) {
+        names.add(area.name);
+        unique.push({ name: area.name, type: area.type });
+      }
+    });
+
+    let place = null;
+    if (items.length || unique.length) {
+      const result = await settlement(pack, lat, lon, insidePlace, addresses);
+      place = result.place;
+      const rows = [place, result.part].filter(Boolean).map((entry) => ({ name: entry.name,
+        type: entry.metres === null ? entry.type : `${entry.type} (${metresText(entry.metres)})` }));
+      const shown = new Set(rows.map((r) => r.name));
+      unique = rows.concat(unique.filter((a) => !shown.has(a.name) || a.type === "obec"));
+      if (place) {
+        place = { name: place.name, type: place.type,
+          distance_text: place.metres === null ? "" : metresText(place.metres) };
+      }
+    }
+    return { items: items.slice(0, 12), areas: unique, place };
+  }
+
+  /* ---------- najblizsie miesta a rieka ---------- */
+  async function nearby(pack, lat, lon) {
+    const places = (await Store.part(pack, "places"))
+      .map(([kind, name, , y, x]) => ({ kind, name, lat: y, lon: x, metres: distance(lat, lon, y, x) }));
+    const spots = (await Store.part(pack, "spots"))
+      .map(([kind, name, y, x]) => ({ kind, name, lat: y, lon: x, metres: distance(lat, lon, y, x) }));
+    const closest = (list) => list.reduce((best, p) => !best || p.metres < best.metres ? p : best, null);
+    return [
+      ["Miesto", "star", closest(spots)],
+      ["Dedina / osada", "house", closest(places.filter((p) => p.kind === "village" || p.kind === "hamlet"))],
+      ["Mesto", "city", closest(places.filter((p) => p.kind === "town" || p.kind === "city"))],
+    ].filter((row) => row[2]).map(([label, icon, p]) => ({
+      label, icon, name: p.name, lat: p.lat, lon: p.lon,
+      kind: label === "Miesto" ? p.kind : label,
+      distance_text: formatDistance(p.metres),
+      direction: direction(lat, lon, p.lat, p.lon),
+    }));
+  }
+
+  const samePoint = (a, b) => a[0] === b[0] && a[1] === b[1];
+
+  /* Bod 150 m po prude (alebo proti prudu), aj cez dalsie useky. */
+  function pointAlong(path, lines, used, downstream) {
+    let travelled = 0;
+    let position = 0;
+    for (;;) {
+      while (position + 1 < path.length) {
+        const a = path[position];
+        const b = path[position + 1];
+        const step = distance(a[0], a[1], b[0], b[1]);
+        if (travelled + step >= 150 && step > 0) {
+          const t = (150 - travelled) / step;
+          return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+        }
+        travelled += step;
+        position += 1;
+      }
+      const last = path[path.length - 1];
+      const next = lines.findIndex((line, n) => !used.has(n)
+        && samePoint(downstream ? line[0] : line[line.length - 1], last));
+      if (next < 0) return last;
+      used.add(next);
+      const rest = downstream ? lines[next].slice(1) : lines[next].slice().reverse().slice(1);
+      path = path.concat(rest);
+    }
+  }
+
+  function describe(lat, lon, kind, name, lines) {
+    let best = null;
+    lines.forEach((line, number) => {
+      const found = nearestOnLine(lat, lon, line);
+      if (found && (!best || found.metres < best.metres)) best = { ...found, number };
+    });
+    const line = lines[best.number];
+    const down = pointAlong([best.point].concat(line.slice(best.segment + 1)), lines,
+      new Set([best.number]), true);
+    const up = pointAlong([best.point].concat(line.slice(0, best.segment + 1).reverse()), lines,
+      new Set([best.number]), false);
+    return {
+      name, kind: KIND_NAMES[kind], distance: best.metres, distance_text: formatDistance(best.metres),
+      flow: samePoint(up, down) ? "" : direction(up[0], up[1], down[0], down[1]),
+      lines, point: best.point,
+    };
+  }
+
+  /* {main: hlavny tok alebo null, closer: blizsi potok/kanal alebo null} */
+  async function rivers(pack, lat, lon) {
+    const ways = await Store.part(pack, "rivers");
+    const sx = 111320 * Math.cos(rad(lat));
+    const groups = new Map();
+    ways.forEach(([kind, name, , numbers]) => {
+      const radius = kind === "river" ? RIVER_RADIUS : STREAM_RADIUS;
+      const line = Store.decodeLine(numbers);
+      if (line.some(([y, x]) => Math.abs(y - lat) < radius / 110540 && Math.abs(x - lon) < radius / sx)) {
+        const key = `${kind}|${name}`;
+        if (!groups.has(key)) groups.set(key, { kind, name, lines: [] });
+        groups.get(key).lines.push(line);
+      }
+    });
+    const all = [...groups.values()].map((g) => describe(lat, lon, g.kind, g.name, g.lines))
+      .filter((r) => r.distance <= (r.kind === "rieka" ? RIVER_RADIUS : STREAM_RADIUS))
+      .sort((a, b) => a.distance - b.distance);
+    const river = all.find((r) => r.kind === "rieka") || null;
+    const other = all.find((r) => r.kind !== "rieka") || null;
+    if (!river) return { main: other, closer: null };
+    return { main: river, closer: other && other.distance < river.distance ? other : null };
+  }
+
+  /* ---------- internet ---------- */
+  async function getJson(url) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok) throw new Error(`server odpovedal chybou ${response.status}`);
+      return await response.json();
+    } catch (error) {
+      if (error.name === "AbortError" || error.name === "TypeError") throw new Error("server je nedostupný");
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  let queue = Promise.resolve();
+  let lastRequest = 0;
+
+  /* Najblizsi adresovatelny objekt (Nominatim): najviac 1 poziadavka za sekundu, iba po tuknuti. */
+  async function quick(lat, lon, wanted) {
+    const params = new URLSearchParams({
+      format: "jsonv2", lat: lat.toFixed(6), lon: lon.toFixed(6), zoom: "18", addressdetails: "1",
+      extratags: "1", namedetails: "1", polygon_geojson: "1", polygon_threshold: "0.00001",
+      layer: "address,poi,natural,manmade,railway", "accept-language": "sk,cs,sl,en",
+    });
+    const data = await Store.cached(`nom:${lat.toFixed(5)},${lon.toFixed(5)}`, () => {
+      const result = queue.then(async () => {
+        if (!wanted()) throw new Error("nahradené novším ťuknutím");
+        await new Promise((r) => setTimeout(r, Math.max(0, lastRequest + 1100 - Date.now())));
+        try {
+          return await getJson(`https://nominatim.openstreetmap.org/reverse?${params}`);
+        } finally {
+          lastRequest = Date.now();
+        }
+      });
+      queue = result.catch(() => {});
+      return result;
+    });
+    if (!data.osm_id) return { items: [], areas: [], place: null };
+
+    const tags = { ...(data.extratags || {}), ...(data.namedetails || {}) };
+    tags[data.category || ""] = data.type || "yes";
+    if (data.name && !tags.name) tags.name = data.name;
+    const geometry = data.geojson || {};
+    const c = geometry.coordinates;
+    let groups = [];
+    let type = "point";
+    if (geometry.type === "LineString") { groups = [c]; type = "line"; }
+    else if (geometry.type === "MultiLineString") { groups = c; type = "line"; }
+    else if (geometry.type === "Polygon") { groups = c; type = "polygon"; }
+    else if (geometry.type === "MultiPolygon") { groups = c.flat(); type = "polygon"; }
+    let lines = groups.map((group) => group.map(([x, y]) => [y, x]));
+    if (!lines.length) lines = [[[Number(data.lat), Number(data.lon)]]];
+    const inside = type === "polygon" && insideRings(lat, lon, lines);
+    const metres = inside ? 0 : type === "point"
+      ? distance(lat, lon, lines[0][0][0], lines[0][0][1]) : toLines(lat, lon, lines);
+    const item = makeItem(data.osm_type, data.osm_id, tags, metres, inside, { type, lines });
+    const address = data.address || {};
+    const areas = [["hamlet", "osada"], ["village", "dedina"], ["town", "mesto"], ["city", "mesto"],
+      ["municipality", "obec"], ["country", "štát"]]
+      .filter(([k]) => address[k]).map(([k, label]) => ({ name: address[k], type: label }));
+    const first = areas.find((a) => ["osada", "dedina", "mesto"].includes(a.type));
+    return { items: [item], areas,
+      place: first ? { name: first.name, type: first.type, distance_text: "" } : null };
+  }
+
+  /* Opis z Wikipedie v jazyku sk, cs, sl alebo en. Vrati null, ak nie je. */
+  async function wiki(wikidata, wikipedia) {
+    const names = Object.fromEntries(LANGUAGES);
+    let description = "";
+    let language = null;
+    let title = null;
+    if (wikidata && /^Q\d+$/.test(wikidata)) {
+      const data = await Store.cached(`wikidata:${wikidata}`, () => getJson(
+        "https://www.wikidata.org/w/api.php?" + new URLSearchParams({
+          action: "wbgetentities", ids: wikidata, format: "json", props: "descriptions|sitelinks",
+          languages: "sk|cs|sl|en", sitefilter: "skwiki|cswiki|slwiki|enwiki", origin: "*" })));
+      const entity = (data.entities || {})[wikidata] || {};
+      const texts = entity.descriptions || {};
+      const links = entity.sitelinks || {};
+      const text = LANGUAGES.find(([code]) => texts[code]);
+      if (text) description = texts[text[0]].value + (text[0] === "sk" ? "" : ` (${text[1]})`);
+      const link = LANGUAGES.find(([code]) => links[`${code}wiki`]);
+      if (link) {
+        language = link[0];
+        title = links[`${link[0]}wiki`].title;
+      }
+    }
+    const direct = !title && wikipedia && /^([a-z-]{2,12}):(.+)$/.exec(wikipedia);
+    if (direct) [, language, title] = direct;
+    if (!title) return description ? { description } : null;
+
+    const page = encodeURIComponent(title.replace(/ /g, "_"));
+    const data = await Store.cached(`wikipedia:${language}:${title}`, () =>
+      getJson(`https://${language}.wikipedia.org/api/rest_v1/page/summary/${page}`));
+    let text = data.extract || "";
+    if (text.length > 700) {
+      const cut = text.lastIndexOf(". ", 700);
+      text = cut > 200 ? text.slice(0, cut + 1) : `${text.slice(0, 700)}…`;
+    }
+    return {
+      title: data.title || title, description, text, language: names[language] || language,
+      url: ((data.content_urls || {}).mobile || {}).page || null,
+      image: (data.thumbnail || {}).source || null,
+    };
+  }
+
+  return { details, nearby, rivers, quick, wiki, classify, distance, formatDistance };
+})();
