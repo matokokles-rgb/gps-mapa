@@ -45,6 +45,10 @@ a { color: var(--blue); text-decoration: none; }
 .layers { display: flex; flex: none; gap: 2px; padding: 3px; border-radius: 14px; }
 .layers button { padding: 7px 11px; border-radius: 11px; color: var(--muted); font-size: 13px; }
 .layers button.active { background: rgba(255, 255, 255, .14); color: var(--text); }
+.owner { position: fixed; z-index: 10; top: calc(var(--safe-top) + 55px); right: calc(var(--safe-right) + 10px);
+  padding: 4px 10px; border-radius: 9px; background: rgba(14, 20, 29, .78); border: 1px solid var(--line);
+  color: var(--green); font-size: 12px; font-weight: 600; letter-spacing: .6px; white-space: nowrap;
+  pointer-events: none; }
 .tools { position: fixed; z-index: 10; right: calc(var(--safe-right) + 10px);
   bottom: calc(var(--safe-bottom) + 22px); display: flex; flex-direction: column; gap: 10px; }
 .tools button { width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; }
