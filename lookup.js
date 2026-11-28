@@ -9,6 +9,7 @@ const Lookup = (() => {
   const TILES = "https://tiles.openfreemap.org/planet";
   const TILE_ZOOM = 14;
   const TILE_REACH = 500;     // okolie bodu pre vodne toky z dlazdic (smer toku a sipky)
+  const LAKE_REACH = 1500;    // popis s nazvom vodnej plochy moze byt dalej od tuknutia
   const NEAR_WATER = 30;      // do tejto vzdialenosti od ciary toku si tukol na vodu
   const ON_WATER = 20;        // vodny tok je siroky a ciara v mape je v jeho strede
   // skusaju sa v tomto poradi; ked prvy neodpovie, pride na rad dalsi
@@ -618,7 +619,7 @@ const Lookup = (() => {
       const parts = fields(layer);
       const all = (wanted) => parts.filter(([n]) => n === wanted).map(([, value]) => value);
       const name = text.decode(all(1)[0]);
-      if (name !== "waterway" && name !== "water") return;
+      if (!["waterway", "water", "water_name"].includes(name)) return;
       const keys = all(3).map((k) => text.decode(k));
       const values = all(4).map((v) => {
         const entry = fields(v)[0];
@@ -632,7 +633,9 @@ const Lookup = (() => {
       all(2).forEach((feature) => {
         const data = Object.fromEntries(fields(feature));
         const type = data[3];
-        if (type !== (name === "water" ? 3 : 2) || !data[4]) return;
+        // plocha 3, ciara 2; nazov vodnej plochy byva bod 1 alebo ciara
+        const fits = name === "water" ? type === 3 : name === "waterway" ? type === 2 : type < 3;
+        if (!fits || !data[4]) return;
         const properties = {};
         const pairs = data[2] ? packed(data[2]) : [];
         for (let i = 0; i + 1 < pairs.length; i += 2) properties[keys[pairs[i]]] = values[pairs[i + 1]];
@@ -681,29 +684,61 @@ const Lookup = (() => {
     });
   }
 
-  /* Voda priamo pod tuknutim: tok, pripadne plocha pomenovana po toku. Prazdne pole = nie je tu. */
-  async function waterAt(lat, lon) {
+  /* Vsetky vodne prvky z dlazdic, ktore zasahuju do okolia bodu. */
+  async function tilesAround(lat, lon, reach) {
     const size = 2 ** TILE_ZOOM;
     const column = (x) => Math.floor((x + 180) / 360 * size);
     const row = (y) => Math.floor((1 - Math.asinh(Math.tan(rad(y))) / Math.PI) / 2 * size);
-    const high = TILE_REACH / 110540;
-    const wide = TILE_REACH / (111320 * Math.cos(rad(lat)));
+    const high = reach / 110540;
+    const wide = reach / (111320 * Math.cos(rad(lat)));
     const wanted = [];
     for (let x = column(lon - wide); x <= column(lon + wide); x++) {
       for (let y = row(lat + high); y <= row(lat - high); y++) wanted.push(tile(x, y));
     }
-    const features = (await Promise.all(wanted)).flat();
+    return (await Promise.all(wanted)).flat();
+  }
+
+  /* Nazov vodnej plochy, na ktoru si tukol. Plocha je v dlazdiciach rozrezana, preto sa
+     k tuknutemu obrysu najprv pripoja vsetky obrysy, ktore sa s nim prekryvaju. */
+  function lakeName(lat, lon, features) {
+    const rings = features.filter((f) => f.layer === "water" && f.className !== "river")
+      .flatMap((f) => f.lines);
+    const within = ([y, x], ring) => insideRings(y, x, [ring]);
+    const same = rings.filter((ring) => within([lat, lon], ring));
+    let rest = rings.filter((ring) => !same.includes(ring));
+    for (let i = 0; i < same.length; i++) {
+      const joined = rest.filter((ring) => ring.some((p) => within(p, same[i]))
+        || same[i].some((p) => within(p, ring)));
+      same.push(...joined);
+      rest = rest.filter((ring) => !joined.includes(ring));
+    }
+    const label = features.find((f) => f.layer === "water_name" && f.name
+      && f.lines.some((line) => line.some((p) => same.some((ring) => within(p, ring)))));
+    return label ? label.name : null;
+  }
+
+  /* Voda priamo pod tuknutim: jazero, tok alebo plocha pomenovana po toku. Prazdne pole = nie je tu. */
+  async function waterAt(lat, lon) {
+    const features = await tilesAround(lat, lon, TILE_REACH);
     const records = features.filter((f) => f.layer === "waterway").map((f, number) => ({
       kind: "way", number, shape: 1, size: 0, lines: f.lines,
       tags: f.name ? { waterway: f.className, name: f.name } : { waterway: f.className },
     }));
     const area = features.find((f) => f.layer === "water" && insideRings(lat, lon, f.lines));
+    const river = Boolean(area) && area.className === "river";
+    let lake = area && !river ? lakeName(lat, lon, features) : null;
+    if (area && !river && !lake) {
+      // popis moze byt v dalsej dlazdici; ked sa nenacita, ostane plocha bez nazvu
+      lake = await tilesAround(lat, lon, LAKE_REACH)
+        .then((wider) => lakeName(lat, lon, wider), () => null);
+    }
     let best = null;
     records.forEach((record) => {
+      if (lake) return;                     // pomenovane jazero ma prednost pred tokom
       const metres = toLines(lat, lon, record.lines);
       const named = Boolean(record.tags.name);
-      // sirsia voda: ked si v ploche, plati aj vzdialenejsia stredova ciara
-      if (metres > (area ? RIVER_REACH * 3 : NEAR_WATER)) return;
+      // siroka rieka: ked si v jej ploche, plati aj vzdialenejsia stredova ciara
+      if (metres > (river ? RIVER_REACH * 3 : NEAR_WATER)) return;
       if (!best || (named && !best.named) || (named === best.named && metres < best.metres)) {
         best = { record, metres, named };
       }
@@ -714,8 +749,9 @@ const Lookup = (() => {
       item = makeItem("way", record.number, record.tags, area ? 0 : best.metres, Boolean(area),
         { type: "line", lines: record.lines });
     } else if (area) {
-      item = makeItem("way", 0, { natural: "water", water: area.className }, 0, true,
-        { type: "polygon", lines: area.lines });
+      const tags = { natural: "water", water: area.className };
+      if (lake) tags.name = lake;
+      item = makeItem("way", 0, tags, 0, true, { type: "polygon", lines: area.lines });
     } else return [];
     item.id = `tile/${lat.toFixed(5)},${lon.toFixed(5)}`;
     item.osm = null;                        // dlazdice nenesu cislo objektu v OpenStreetMap
