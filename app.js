@@ -260,8 +260,13 @@ async function findAt(latlng, wanted) {
   const reason = pack ? "V balíku tu nie je nič zakreslené." : "Toto miesto nie je v žiadnom balíku.";
   try {
     const answer = await Lookup.quick(lat, lng, wanted);
-    notes.push(`${reason} ${answer.items.length
-      ? "Ukazujem najbližší objekt z internetu." : "Ani na internete som nič nenašiel."}`);
+    let found = answer.items.length
+      ? "Ukazujem, čo je na tomto mieste podľa internetu." : "Ani na internete som tu nič nenašiel.";
+    if (answer.partial) {
+      found = "Server s objektmi mapy neodpovedal, preto môže niečo chýbať (napríklad vodný tok). "
+        + "Skús ťuknúť znova o chvíľu.";
+    }
+    notes.push(`${reason} ${found}`);
     return { ...empty, ...answer };
   } catch (error) {
     notes.push(reason, navigator.onLine ? `Vyhľadávanie na internete zlyhalo: ${error.message}`
