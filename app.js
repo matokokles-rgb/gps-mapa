@@ -185,6 +185,7 @@ let mode = null;          // "pick", "here" alebo null
 
 function openSheet(next) {
   mode = next;
+  drawArrows();
   $("#sheet").hidden = false;
   document.body.classList.add("has-sheet");
 }
@@ -195,6 +196,7 @@ function closeSheet() {
   pick = null;
   paintRun += 1;
   pickGroup.clearLayers();
+  drawArrows();
   $("#sheet").hidden = true;
   $("#sheet").classList.remove("tall");
   document.body.classList.remove("has-sheet");
@@ -355,6 +357,7 @@ function renderPick() {
     chips += `<span class="chip">${icon("pin")}${item.inside ? "ťukol si priamo naň"
       : `${esc(item.distance_text)} od ťuknutia`}</span>`;
   }
+  if (item && item.flow) chips += `<span class="chip">${arrow(item.flow)}tečie na ${esc(item.flow)}</span>`;
   if (me) {
     const metres = Lookup.distance(me.lat, me.lon, latlng.lat, latlng.lng);
     chips += `<span class="chip">${icon("target")}${esc(Lookup.formatDistance(metres))} od teba</span>`;
@@ -367,7 +370,7 @@ function renderPick() {
   } else {
     body += result.notes.map((note) => `<div class="note">${esc(note)}</div>`).join("");
     if (result.local && !item) body += '<div class="note">Presne tu nie je nič zakreslené.</div>';
-    if (result.failed) {
+    if (result.failed || result.partial) {
       body += `<div class="actions"><button class="button" data-act="retry">${icon("search")}Skúsiť znova</button></div>`;
     }
   }
@@ -408,6 +411,8 @@ function renderPick() {
   const run = ++paintRun;
   Draw.highlight(pickGroup, item, result ? result.pack : null, latlng, () => run === paintRun)
     .catch((error) => console.error(error));
+  pick.course = (item && item.course) || null;
+  drawArrows();
 }
 
 /* ================= kde som, rieka a miesta ================= */
@@ -439,13 +444,13 @@ async function refreshHere(force) {
   if (mode === "here") renderHere();
 }
 
-function drawRiverLine(river, main) {
+function drawRiverLine(river, main, group = riverGroup) {
   river.lines.forEach((line) => {
-    if (main) L.polyline(line, { color: "#4cc3ff", weight: 13, opacity: .2, interactive: false }).addTo(riverGroup);
+    if (main) L.polyline(line, { color: "#4cc3ff", weight: 13, opacity: .2, interactive: false }).addTo(group);
     L.polyline(line, { color: "#35b4f5", weight: main ? 3.5 : 2.5, opacity: main ? .95 : .75,
-      interactive: false }).addTo(riverGroup);
+      interactive: false }).addTo(group);
     L.polyline(line, { color: "#eaf8ff", weight: main ? 2.5 : 1.5, opacity: .95, className: "flow",
-      interactive: false }).addTo(riverGroup);
+      interactive: false }).addTo(group);
   });
 }
 
@@ -459,28 +464,19 @@ function drawRiver() {
   drawArrows();
 }
 
-/* Sipky po prude, nazov rieky a meracia ciara. Prepocitaju sa po posune a priblizeni. */
-function drawArrows() {
-  arrowGroup.clearLayers();
-  const river = showRiver && here && here.river;
-  if (!river) return;
+/* Sipky po prude pozdlz ciar; visit dostane kazdy viditelny bod. */
+function chevrons(lines, visit) {
   const spacing = 100;
   const view = map.getBounds().pad(0.05);
-  const from = me ? [me.lat, me.lon] : [here.lat, here.lon];
-  const mine = map.latLngToLayerPoint(from);
   let travelled = 0;
   let next = spacing / 2;
-  let label = null;
 
-  river.lines.forEach((line) => {
+  lines.forEach((line) => {
     for (let i = 1; i < line.length; i++) {
       const a = map.latLngToLayerPoint(line[i - 1]);
       const b = map.latLngToLayerPoint(line[i]);
       const length = a.distanceTo(b);
-      if (view.contains(line[i])) {
-        const score = Math.abs(b.distanceTo(mine) - 130);
-        if (!label || score < label.score) label = { score, at: line[i] };
-      }
+      if (visit && view.contains(line[i])) visit(line[i], b);
       while (length > 0 && next <= travelled + length) {
         const t = (next - travelled) / length;
         const at = map.layerPointToLatLng([a.x + t * (b.x - a.x), a.y + t * (b.y - a.y)]);
@@ -493,6 +489,24 @@ function drawArrows() {
       }
       travelled += length;
     }
+  });
+}
+
+/* Sipky po prude, nazov rieky a meracia ciara. Prepocitaju sa po posune a priblizeni. */
+function drawArrows() {
+  arrowGroup.clearLayers();
+  if (mode === "pick" && pick && pick.course) {      // tok, na ktory si tukol
+    drawRiverLine({ lines: pick.course }, false, arrowGroup);
+    chevrons(pick.course);
+  }
+  const river = showRiver && here && here.river;
+  if (!river) return;
+  const from = me ? [me.lat, me.lon] : [here.lat, here.lon];
+  const mine = map.latLngToLayerPoint(from);
+  let label = null;
+  chevrons(river.lines, (at, point) => {
+    const score = Math.abs(point.distanceTo(mine) - 130);
+    if (!label || score < label.score) label = { score, at };
   });
 
   if (label) {

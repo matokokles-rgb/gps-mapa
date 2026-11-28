@@ -75,7 +75,7 @@ je signál; bez signálu ostane starý). Prvé zistenie polohy môže bez signá
 
 ## Internet a súkromie
 - Keď je miesto v balíku, súradnice sa pri hľadaní nikam neposielajú.
-- Mimo balíka (so signálom) sa súradnice ťuknutia pošlú službe Overpass (objekty na mieste vrátane
+- Mimo balíka (so signálom) sa súradnice ťuknutia pošlú službe Overpass (overpass.private.coffee, náhradne overpass-api.de; objekty na mieste vrátane
   vodných tokov) a službe Nominatim (obec). Pravidlá služby Nominatim
  
   (https://operations.osmfoundation.org/policies/nominatim/): najviac 1 požiadavka za sekundu, iba na

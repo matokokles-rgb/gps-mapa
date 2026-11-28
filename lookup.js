@@ -7,7 +7,9 @@ const Lookup = (() => {
   const ADDRESS_REACH = 60;
   const ON_LINE = 12;         // do tejto vzdialenosti si tukol priamo na ciaru
   const ON_WATER = 20;        // vodny tok je siroky a ciara v mape je v jeho strede
-  const OVERPASS = "https://overpass-api.de/api/interpreter";
+  // skusaju sa v tomto poradi; ked prvy neodpovie, pride na rad dalsi
+  const OVERPASS = ["https://overpass.private.coffee/api/interpreter",
+    "https://overpass-api.de/api/interpreter"];
   const PLACE_RADIUS = 5000;
   const RIVER_RADIUS = 10000;
   const STREAM_RADIUS = 2000;
@@ -277,6 +279,22 @@ const Lookup = (() => {
     return items;
   }
 
+  /* Vodnym tokom s nazvom doplni smer toku a ciary na sipky v mape. */
+  function addFlow(items, records, lat, lon) {
+    items.forEach((item) => {
+      if (item.icon !== "waves" || !item.name) return;
+      const lines = records.filter(({ kind, tags }) => kind === "way" && tags.waterway
+        && (tags["name:sk"] || tags.name) === item.name)
+        .flatMap((record) => record.lines).filter((line) => line.length > 1);
+      if (!lines.length) return;
+      const { flow } = describe(lat, lon, "stream", item.name, lines);
+      if (!flow) return;
+      item.flow = flow;
+      item.course = lines;
+    });
+    return items;
+  }
+
   /* Blizsi z dvoch pomenovanych tokov. */
   function nearerWater(best, lat, lon, { kind, tags, lines }) {
     if (kind !== "way" || !tags.waterway || !tags.name) return best;
@@ -322,7 +340,7 @@ const Lookup = (() => {
       if (judged) found.push(judged);
     });
 
-    const items = order(found, river);
+    const items = addFlow(order(found, river), records, lat, lon);
     let unique = [];
     const names = new Set();
     areas.sort((a, b) => compare(a.order, b.order)).forEach((area) => {
@@ -437,9 +455,9 @@ const Lookup = (() => {
   }
 
   /* ---------- internet ---------- */
-  async function getJson(url) {
+  async function getJson(url, limit = 12000) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
+    const timer = setTimeout(() => controller.abort(), limit);
     try {
       const response = await fetch(url, { signal: controller.signal });
       if (!response.ok) throw new Error(`server odpovedal chybou ${response.status}`);
@@ -489,12 +507,14 @@ const Lookup = (() => {
     const streams = elements.filter((e) => e.type === "relation" && !e.members && e.tags);
     const found = [];
     const done = new Set();
+    const records = [];
     let water = null;
     elements.forEach((element) => {
       const key = `${element.type}/${element.id}`;
       const record = done.has(key) ? null : toRecord(element);
       if (!record) return;
       done.add(key);
+      records.push(record);
       const { tags } = record;
       if (tags.waterway && tags.name) {
         const whole = streams.find((s) => s.tags.name === tags.name);
@@ -510,7 +530,7 @@ const Lookup = (() => {
       const judged = judge(record, lat, lon);
       if (judged) found.push(judged);
     });
-    return order(found, water).slice(0, 12);
+    return addFlow(order(found, water).slice(0, 12), records, lat, lon);
   }
 
   async function around(lat, lon, wanted) {
@@ -525,9 +545,17 @@ const Lookup = (() => {
       + `rel(pivot.here)[natural=water];out geom;`;
     const data = await Store.cached(`ovp:${lat.toFixed(5)},${lon.toFixed(5)}`, async () => {
       if (!wanted()) throw new Error("nahradené novším ťuknutím");
-      const answer = await getJson(`${OVERPASS}?${new URLSearchParams({ data: query })}`);
-      if (answer.remark) throw new Error("server je preťažený");   // neuplnu odpoved neukladat
-      return answer;
+      let failure;
+      for (const server of OVERPASS) {
+        try {
+          const answer = await getJson(`${server}?${new URLSearchParams({ data: query })}`, 10000);
+          if (answer.remark) throw new Error("server je preťažený");   // neuplnu odpoved neukladat
+          return answer;
+        } catch (error) {
+          failure = error;
+        }
+      }
+      throw failure;
     });
     return fromElements(data.elements || [], lat, lon);
   }
