@@ -74,6 +74,29 @@ function checkRadius() {
 
 const checkFor = (place) => (check && check.key === placeKey(place) ? check : null);
 
+/* ---------- pocasie a Kp: nacita sa dopredu, aby bolo v otazke hned pri tuknuti ---------- */
+let skyCache = null;              // {key, at, promise, value: {data | error, kp}}
+
+function loadSky(place, force) {
+  const key = placeKey(place);
+  const old = skyCache;
+  if (!force && old && old.key === key
+    && (!old.value || (!old.value.error && Date.now() - old.at < 15 * 60000))) return old.promise;
+  const entry = { key, at: Date.now(), value: null };
+  entry.promise = Promise.all([
+    Preflight.weather(place.lat, place.lon).then((data) => ({ data }), (error) => ({ error: error.message })),
+    Preflight.kpList().catch(() => null),
+  ]).then(([sky, kp]) => {
+    Object.assign(entry, { at: Date.now(), value: { ...sky, kp } });
+    return entry.value;
+  });
+  skyCache = entry;
+  return entry.promise;
+}
+
+const skyFor = (place) => (skyCache && skyCache.key === placeKey(place) && Date.now() - skyCache.at < 30 * 60000
+  ? skyCache.value : null);
+
 /* Ulozene znacky pre miesto; GPS sa pri tom istom stati o par metrov hybe. */
 const savedFor = (place) => (marks && Lookup.distance(marks.lat, marks.lon, place.lat, place.lon) < 100
   ? marks : null);
@@ -98,7 +121,7 @@ async function runCheck(force) {
   check = run;
   updateCheck();
   const [sky, found] = await Promise.all([
-    Preflight.weather(place.lat, place.lon).then((data) => ({ data }), (error) => ({ error: error.message })),
+    loadSky(place, force),
     Preflight.hazards(place.lat, place.lon, radius).catch((error) => ({ items: [], errors: [error.message] })),
   ]);
   if (check !== run) return;                     // medzitym sa kontroluje ine miesto
@@ -113,7 +136,7 @@ function assessment(result) {
   if (!result || !result.sky) return null;
   if (!result.sky.data) return { error: result.sky.error };
   const drone = DRONES[droneForm.model] || {};
-  return Preflight.assess(result.sky.data, plannedDate(), drone.maxWind || 0);
+  return Preflight.assess(result.sky.data, plannedDate(), drone.maxWind || 0, result.sky.kp);
 }
 
 /* ---------- mapa ---------- */
@@ -275,9 +298,8 @@ function checkHtml() {
       + (sky && sky.error ? `<span>Počasie som nezistil: ${esc(sky.error)}</span>` : "") + "</div>";
   }
   html += notes(extra);
-  if (sky && sky.rows) {
-    html += '<h3>Počasie</h3><div class="drone-specs">'
-      + sky.rows.map(([a, b]) => `<span>${esc(a)}</span><b>${esc(b)}</b>`).join("") + "</div>" + notes(sky.issues)
+  if (sky && sky.table) {
+    html += "<h3>Počasie na 3 hodiny</h3>" + weatherHtml(sky) + notes(sky.issues)
       + `<button class="button full" data-act="use-wind" data-wind="${sky.wind}">Použiť vietor ${sky.wind} km/h `
       + "vo výpočte doletu</button>";
   }
@@ -292,7 +314,17 @@ function checkHtml() {
     + `<div class="note">Hľadá sa: letiská SR do 15 km, iné letiská do 8 km, vojenské a chránené územia do `
     + `${esc(Lookup.formatDistance(result.radius))}, cintoríny do 2 km, školy do 1,2 km, vedenia do 1 km, cesty a `
     + "železnice do 500 m. Appka nepozná NOTAM, dočasné zóny ani všetky zóny pre drony. Zdroje: OpenStreetMap, "
-    + '<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.</div>';
+    + '<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>, Kp index NOAA.</div>';
+}
+
+function weatherHtml(sky) {
+  const cells = (list, tag) => list.map((v) => `<${tag}>${esc(String(v))}</${tag}>`).join("");
+  return `<div class="wx"><table><tr><th></th>${cells(sky.table.heads, "th")}</tr>`
+    + sky.table.rows.map(([label, ...values]) => `<tr><th>${esc(label)}</th>${cells(values, "td")}</tr>`).join("")
+    + "</table></div>"
+    + `<div class="drone-specs"><span>Slnko</span><b>${esc(sky.sun || "nezistené")}</b>`
+    + `<span>Kp index</span><b>${esc(sky.kp)}</b></div>`
+    + '<div class="note">Viditeľné a zamknuté satelity appka nezistí. Pozri ich v appke drona.</div>';
 }
 
 function updateCheck() {
@@ -306,28 +338,53 @@ function updateCheck() {
   $("#step-2 header i").textContent = done ? "✓" : "2";
 }
 
+/* Velka ikona predvolenej AI, ostatne su schovane pod "Ina AI". */
 function providersHtml(topic) {
-  const send = (key, className, text) => `<a class="button ${className}" href="${AI_PROVIDERS[key][1]}" `
-    + `target="_blank" rel="noopener" data-act="ai-send" data-ai="${key}" data-topic="${topic}">${text}</a>`;
+  const send = (key, className, content) => `<a class="${className}" href="${AI_PROVIDERS[key][1]}" `
+    + `target="_blank" rel="noopener" data-act="ai-send" data-ai="${key}" data-topic="${topic}">${content}</a>`;
   const other = (key, text) => `<button class="button" data-act="ai-send" data-ai="${key}" `
     + `data-topic="${topic}">${text}</button>`;
-  return send("claude", "primary full", "Opýtať sa Claude (predvolené)")
-    + `<div class="ai-topics">${send("gemini", "", "Gemini")}${send("copilot", "", "Copilot")}`
-    + `${other("share", "Iná AI (zdieľať)")}${other("copy", "Iba kopírovať")}</div>`
+  return '<div class="ai-pick">'
+    + send("claude", "ai-icon", "<i>AI</i><b>Claude</b>")
+    + '<details class="ai-other"><summary class="button">Iná AI</summary>'
+    + `<div class="ai-topics">${send("gemini", "button", "Gemini")}${send("copilot", "button", "Copilot")}`
+    + `${other("share", "Zdieľať do appky")}${other("copy", "Iba kopírovať")}</div>`
     + `<button class="button full" data-act="ai-text" data-topic="${topic}">Zobraziť text otázky</button>`
-    + '<textarea id="ai-text" readonly hidden></textarea>';
+    + "<textarea readonly hidden></textarea></details></div>";
 }
 
-const HOWTO = '<ol class="howto"><li>Ťukni na AI. Otázka sa <b>sama skopíruje</b> a otvorí sa stránka AI. Prvýkrát '
-  + "sa možno budeš musieť prihlásiť.</li><li>Ťukni do poľa na písanie, podrž prst a vyber <b>Vložiť</b> (Paste).</li>"
-  + "<li>Odošli. Ak AI ponúka vyhľadávanie na webe (Search), zapni ho.</li><li>Počkaj na celú odpoveď a skopíruj ju "
-  + "(ikona dvoch štvorčekov pod odpoveďou, Copy).</li><li>Zavri stránku AI (Hotovo, Done) a pokračuj krokom 4.</li></ol>";
+function quickState(place) {
+  const sky = skyFor(place);
+  if (!sky) return "Načítavam počasie do otázky, počkaj chvíľu.";
+  return sky.error ? "Počasie som nezistil, AI ho vyhľadá sama." : "Počasie na 3 hodiny je pripravené v otázke.";
+}
+
+/* Prva obrazovka AI: tlacidlo so sprievodcom a hned pod nim ikona AI. */
+function quickHtml(place) {
+  loadSky(place).then(() => {
+    const box = $("#quick-state");
+    if (box && ai) box.textContent = quickState(currentPlace());
+  });
+  const saved = savedFor(place);
+  return `<button class="button primary full" data-act="ai-drone">${icon("drone")}Opýtať sa na prelet</button>`
+    + providersHtml("drone")
+    + `<div class="note" id="quick-state">${quickState(place)}</div>`
+    + `<button class="button full" id="quick-answer" data-act="ai-answer"${saved && (saved.pending || saved.answer)
+      ? "" : " hidden"}>Mám odpoveď: vložiť do appky</button>`;
+}
+
+const HOWTO = '<ol class="howto"><li>Ťukni na ikonu <b>Claude</b> (alebo Iná AI). Otázka sa <b>sama skopíruje</b> a '
+  + "otvorí sa stránka AI. Prvýkrát sa možno budeš musieť prihlásiť.</li><li>Ťukni do poľa na písanie, podrž prst a "
+  + "vyber <b>Vložiť</b> (Paste).</li><li>Odošli. Ak AI ponúka vyhľadávanie na webe (Search), zapni ho.</li>"
+  + "<li>Počkaj na celú odpoveď a skopíruj ju (ikona dvoch štvorčekov pod odpoveďou, Copy).</li>"
+  + "<li>Zavri stránku AI (Hotovo, Done) a pokračuj krokom 4.</li></ol>";
 
 function stepAsk() {
-  if (!pilotReady()) return '<div class="note warning">Najprv ulož údaje v kroku 0.</div>';
-  return HOWTO + providersHtml("drone")
-    + '<div class="note">Otázka obsahuje miesto, čas, dron, doklady, počasie a riziká z kroku 2. Počkaj, kým sa krok 2 '
-    + "dokončí.</div>";
+  const unsaved = pilotReady() ? "" : '<div class="note warning">Údaje v kroku 0 nie sú uložené. Do otázky pôjde '
+    + "to, čo je teraz vybraté.</div>";
+  return unsaved + HOWTO + providersHtml("drone")
+    + '<div class="note">Otázka pýta iba počasie na 3 hodiny od času štartu a bezletové zóny. Doklady sa '
+    + "neposielajú.</div>";
 }
 
 function stepAnswer(place) {
@@ -377,45 +434,40 @@ function droneQuestion() {
   const place = currentPlace();
   const data = droneData();
   const result = checkFor(place);
+  const done = Boolean(result && !result.loading);
   const saved = savedFor(place);
-  const { values } = droneValues();
-  const range = values ? droneRange(values) : null;
-  const sky = assessment(result);
-  const done = result && !result.loading;
-  const errors = done ? [...result.errors] : ["appka kontrolu okolia nedokončila"];
+  const loaded = done && result.sky && result.sky.data ? result.sky : skyFor(place);
+  const sky = loaded ? assessment({ sky: loaded }) : null;
+  const errors = done ? [...result.errors] : [];
   if (sky && sky.error) errors.push(`počasie: ${sky.error}`);
+  const start = plannedDate();
+  const until = new Date(start.getTime() + Preflight.HOURS * 3600000);
+  const limit = (DRONES[droneForm.model] || {}).maxWind;
+  const risks = done ? result.risks : [...Preflight.airports(place.lat, place.lon, checkRadius()),
+    ...(saved ? saved.app.filter((r) => r.type !== "airport") : [])];
   return Preflight.prompt({
-    now: new Date().toLocaleString("sk-SK"), planned: plannedDate().toLocaleString("sk-SK"), place,
-    height: pilot.height || "neurčená",
-    drone: `Dron: ${droneName()}. Štítok triedy: ${data.cls}. Hmotnosť: ${data.weight ? `${data.weight} g` : "neuvedená"}.`,
-    pilot: [`Registrácia prevádzkovateľa: ${ANSWER_TEXT[data.reg]}.`, `Skúška A1/A3: ${ANSWER_TEXT[data.a1]}.`,
-      `Osvedčenie A2: ${ANSWER_TEXT[data.a2]}.`,
-      `Poistenie: ${ANSWER_TEXT[data.insurance]}${data.insuranceUntil ? `, platí do ${data.insuranceUntil}` : ""}.`,
-      `Remote ID zapnuté: ${ANSWER_TEXT[data.rid]}.`,
-      `Podkategória podľa appky (orientačne, over): ${Preflight.subcategory(data) || "neurčená"}.`],
-    flight: range && range.radius ? `Dolet batérie (nie je to povolený dolet): výdrž ${decimal(values.minutes)} min, `
-      + `rezerva ${decimal(values.reserve)} %, rýchlosť ${decimal(values.speed)} km/h, protivietor `
-      + `${decimal(values.wind)} km/h, polomer s návratom ${Lookup.formatDistance(range.radius)}.` : "",
-    weather: sky, errors,
-    risks: done ? result.risks : (saved ? saved.app : []),
+    now: new Date().toLocaleString("sk-SK"), planned: start.toLocaleString("sk-SK"),
+    until: until.toLocaleString("sk-SK"), place, height: pilot.height || "neurčená",
+    drone: `Dron: ${droneName()}. Štítok triedy: ${data.cls || "neuvedený"}. Hmotnosť: `
+      + `${data.weight ? `${data.weight} g` : "neuvedená"}. Odolnosť proti vetru: `
+      + `${limit ? `${limit} km/h` : "neznáma"}.`,
+    weather: sky, risks, checked: done && !result.errors.length, errors,
   });
 }
 
-function topicQuestion(topic) {
+function topicQuestion() {
   const place = currentPlace();
-  const topics = topic === "all" ? ["sights", "danger"] : [topic];
   let text = `Dnes je ${new Date().toLocaleDateString("sk-SK")}. Miesto: GPS ${place.lat.toFixed(6)}, `
     + `${place.lon.toFixed(6)}${place.town ? `, pri obci ${place.town}` : ""}`
-    + `${place.object ? `, objekt: ${place.object}` : ""}.\n\n`;
-  text += topics.map((t, i) => `${topics.length > 1 ? `${i + 1}. ` : ""}${AI_QUESTIONS[t]}`).join("\n\n");
-  if (topics.includes("sights") && place.names.length) {
+    + `${place.object ? `, objekt: ${place.object}` : ""}.\n\n${AI_QUESTIONS.sights}`;
+  if (place.names.length) {
     text += `\n\nMapa v okolí uvádza: ${place.names.join(", ")}. Doplň, čo o nich vieš, aj čo chýba.`;
   }
-  return `${text}\n\nVyhľadaj aktuálne informácie na webe, odpovedaj po slovensky, pri informáciách uveď zdroj `
-    + "s odkazom a dátumom a ak niečo nevieš overiť, jasne to napíš.";
+  return `${text}\n\nVyhľadaj aktuálne informácie na webe, odpovedaj po slovensky a stručne, pri informáciách `
+    + "uveď zdroj s odkazom a dátumom a ak niečo nevieš overiť, jasne to napíš.";
 }
 
-const question = (topic) => (topic === "drone" ? droneQuestion() : topicQuestion(topic));
+const question = (topic) => (topic === "drone" ? droneQuestion() : topicQuestion());
 
 /* Skopiruje hned pri tuknuti; iPhone to inak po otvoreni inej stranky nedovoli. */
 function copyQuestion(text) {
@@ -448,6 +500,8 @@ function sendAi(button) {
   Object.assign(marksFor(currentPlace()), { pending: true, planned: ai.planned || "", at: Date.now() });
   saveMarks();
   drawRiskChip();
+  const answer = $("#quick-answer");
+  if (answer) answer.hidden = false;           // bez prekreslenia, inak by sa odkaz na AI neotvoril
 }
 
 function applyAnswer(text) {
@@ -485,12 +539,13 @@ document.body.addEventListener("click", (event) => {
   }
   if (!ai) return;
   if (action === "ai-send") sendAi(button);
-  if (action === "ai-topic") {
-    ai.topic = button.dataset.topic;
+  if (action === "ai-answer") {
+    ai.view = "drone";
     renderAi();
+    showStep(4);
   }
   if (action === "ai-text") {
-    const box = $("#ai-text");
+    const box = button.parentElement.querySelector("textarea");
     box.value = question(button.dataset.topic);
     box.hidden = false;
   }

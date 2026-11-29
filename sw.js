@@ -2,7 +2,7 @@
 // Po kazdej uprave suborov appky treba zvysit cislo vo VERSION, inak telefon drzi stare.
 "use strict";
 
-const VERSION = "gps-mapa-2.1";
+const VERSION = "gps-mapa-2.2";
 const FILES = [
   "./", "index.html", "app.css", "app.js", "types.js", "data.js", "lookup.js", "draw.js", "sights.js", "drones.js",
   "preflight.js", "pilot.js",

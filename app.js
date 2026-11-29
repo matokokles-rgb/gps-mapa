@@ -419,18 +419,10 @@ function showSight(id) {
 }
 
 /* ================= otazka pre AI ================= */
-const AI_TOPICS = [
-  ["sights", "Zaujímavosti", "pin"],
-  ["danger", "Nebezpečenstvá", "warning"],
-  ["all", "Oboje", "star"],
-];
+// otazku na prelet sklada preflight.js
 const AI_QUESTIONS = {
   sights: "Nájdi zaujímavosti v okolí do 5 km: múzeá, pamiatky, kostoly, cintoríny, cyklotrasy, kempy, "
     + "reštaurácie, prírodu, vodu a ryby. Pri každej uveď vzdialenosť, smer a prečo tam ísť.",
-  danger: "Zisti, aké nebezpečenstvá a obmedzenia sú na tomto mieste a v okolí: terén, voda (prúdy, náhle "
-    + "stúpnutie hladiny pod priehradami a elektrárňami, povodne), počasie a aktuálne výstrahy, zvieratá "
-    + "a kliešte, elektrické vedenia, cesty, zákazy vstupu, rybárske a ochranárske obmedzenia, mobilný "
-    + "signál a najbližšiu pomoc. Predvídaj hrozby a jasne ma na ne upozorni.",
 };
 // uradne stranky a jedna komunitna mapa; AI ich nenahradza
 const DRONE_LINKS = [
@@ -490,17 +482,11 @@ function renderAi() {
       `<button class="button${i === ai.selected ? " chosen" : ""}" data-act="ai-place" data-index="${i}">`
       + `${esc(p.label)}</button>`).join("") + "</div>";
   }
-  const topic = ai.topic || "all";
   body += coordsRow(place.lat, place.lon)
-    + `<button class="button primary full" data-act="ai-drone">${icon("drone")}Prelet dronom: sprievodca krok `
-    + "za krokom</button>"
-    + "<h3>Iná otázka: 1. Čo chceš vedieť?</h3>"
-    + '<div class="actions">' + AI_TOPICS.map(([key, label, iconName]) =>
-      `<button class="button${key === topic ? " chosen" : ""}" data-act="ai-topic" data-topic="${key}">`
-      + `${icon(iconName)}${esc(label)}</button>`).join("") + "</div>"
-    + "<h3>2. Ktorú AI?</h3>" + providersHtml(topic)
+    + quickHtml(place)
+    + '<details class="step"><summary>Zaujímavosti v okolí</summary>' + providersHtml("sights") + "</details>"
     + '<div class="note">Otázka sa skopíruje a otvorí sa stránka AI. Do poľa na písanie podrž prst, vyber Vložiť '
-    + "a odošli. Potrebuje signál. AI sa môže mýliť.</div>";
+    + "a odošli. Potrebuje signál. AI sa môže mýliť a jej odpoveď nie je povolenie na let.</div>";
   $("#ai-body").innerHTML = body;
 }
 

@@ -152,6 +152,20 @@ a { color: var(--blue); text-decoration: none; }
 .ai-topics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
 .ai-topics .button { min-height: 48px; }
 .button.chosen { border-color: var(--violet); background: rgba(183, 156, 255, .2); }
+.ai-pick { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 12px; }
+.ai-icon { display: flex; flex-direction: column; align-items: center; gap: 5px; color: var(--text);
+  text-decoration: none; font-size: 14px; }
+.ai-icon i { width: 68px; height: 68px; border-radius: 19px; display: grid; place-items: center; font-style: normal;
+  font-weight: 800; font-size: 24px; letter-spacing: .5px; color: #0b1017;
+  background: linear-gradient(135deg, var(--violet), var(--blue)); box-shadow: 0 8px 22px rgba(0, 0, 0, .4); }
+.ai-other { width: 100%; text-align: center; }
+.ai-other summary { list-style: none; cursor: pointer; }
+.ai-other summary.button { padding: 10px 22px; }
+.ai-other summary::-webkit-details-marker { display: none; }
+.wx { margin-top: 8px; overflow-x: auto; }
+.wx table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.wx th, .wx td { padding: 5px 4px; border-bottom: 1px solid var(--line); text-align: center; }
+.wx tr > th:first-child { text-align: left; color: var(--muted); font-weight: 500; }
 
 .ai-panel.form { top: calc(var(--safe-top) + 6px); bottom: auto; left: 6px; right: 6px;
   max-height: calc(100% - var(--safe-top) - 12px); border-radius: 22px; }

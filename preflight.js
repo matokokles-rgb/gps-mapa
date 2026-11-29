@@ -53,9 +53,9 @@ const Preflight = (() => {
   /* ---------- pocasie (Open-Meteo, zadarmo na nekomercne pouzitie) ---------- */
   const HOURLY = ["temperature_2m", "relative_humidity_2m", "precipitation", "precipitation_probability",
     "weather_code", "visibility", "wind_speed_10m", "wind_direction_10m", "wind_gusts_10m", "wind_speed_80m",
-    "wind_speed_120m"];
+    "wind_speed_120m", "dew_point_2m", "cloud_cover"];
   const CURRENT = ["temperature_2m", "relative_humidity_2m", "precipitation", "weather_code", "wind_speed_10m",
-    "wind_direction_10m", "wind_gusts_10m"];
+    "wind_direction_10m", "wind_gusts_10m", "dew_point_2m", "cloud_cover"];
 
   async function weather(lat, lon) {
     const query = new URLSearchParams({ latitude: lat.toFixed(5), longitude: lon.toFixed(5),
@@ -84,60 +84,101 @@ const Preflight = (() => {
     + `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
   const COMPASS = ["S", "SV", "V", "JV", "J", "JZ", "Z", "SZ"];
 
-  /* Vyhodnotenie pre cas letu. planned je Date, maxWind odolnost dronu v km/h (alebo 0). */
-  function assess(data, planned, maxWind) {
-    const now = Math.abs(planned.getTime() - Date.now()) < 45 * 60000;
-    const hour = new Date(planned.getTime() + 30 * 60000);
-    const at = data.hourly.time.indexOf(`${stamp(hour).slice(0, 13)}:00`);
+  /* Kp index (NOAA). Casy su v UTC, kazda hodnota plati 3 hodiny. Poloha sa neposiela. */
+  const KP_URL = "https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json";
+
+  async function kpList() {
+    const data = await Lookup.getJson(KP_URL, 8000);
+    return data.map((row) => ({ from: Date.parse(`${String(row.time_tag).replace(" ", "T")}Z`), kp: Number(row.kp) }))
+      .filter((row) => Number.isFinite(row.from) && Number.isFinite(row.kp));
+  }
+
+  function kpBetween(list, start, end) {
+    const values = (list || []).filter((r) => r.from < end && r.from + 3 * 3600000 > start).map((r) => r.kp);
+    return values.length ? Math.max(...values) : null;
+  }
+
+  const HOURS = 3;                                  // okno predpovede od casu startu
+  const round = (n) => (n === null || n === undefined ? "?" : Math.round(n));
+  const comma = (n) => String(n).replace(".", ",");
+  const minutes = (time) => Number(time.slice(11, 13)) * 60 + Number(time.slice(14, 16));
+  const WEATHER_ROWS = [
+    ["Obloha", (h) => sky(h.weather_code)],
+    ["Teplota °C", (h) => round(h.temperature_2m)],
+    ["Rosný bod °C", (h) => round(h.dew_point_2m)],
+    ["Vietor 10 m km/h", (h) => round(h.wind_speed_10m)],
+    ["Vietor 80 m km/h", (h) => round(h.wind_speed_80m)],
+    ["Vietor 120 m km/h", (h) => round(h.wind_speed_120m)],
+    ["Nárazy km/h", (h) => round(h.wind_gusts_10m)],
+    ["Vietor od", (h) => COMPASS[Math.round((h.wind_direction_10m || 0) / 45) % 8]],
+    ["Zrážky %", (h) => round(h.precipitation_probability)],
+    ["Zrážky mm", (h) => comma(h.precipitation || 0)],
+    ["Oblačnosť %", (h) => round(h.cloud_cover)],
+    ["Viditeľnosť km", (h) => (h.visibility === null || h.visibility === undefined ? "?"
+      : comma((h.visibility / 1000).toFixed(1)))],
+  ];
+
+  /* Vyhodnotenie od casu startu na HOURS hodin. planned je Date, maxWind odolnost dronu v km/h (alebo 0),
+     kpValues zoznam z kpList() (alebo null). */
+  function assess(data, planned, maxWind, kpValues) {
+    const now = Math.abs(planned.getTime() - Date.now()) < 20 * 60000;
+    const first = now ? new Date() : new Date(planned.getTime() + 30 * 60000);
+    const at = data.hourly.time.indexOf(`${stamp(first).slice(0, 13)}:00`);
     if (at < 0) return { error: "Pre tento čas nemám predpoveď. Siaha najviac 3 dni dopredu." };
-    const value = (key) => (now && data.current[key] !== undefined ? data.current[key] : data.hourly[key][at]);
-    const [temp, humidity, rain, code] = [value("temperature_2m"), value("relative_humidity_2m"),
-      value("precipitation"), value("weather_code")];
-    const [wind, gusts, from] = [value("wind_speed_10m"), value("wind_gusts_10m"), value("wind_direction_10m")];
-    const high = [data.hourly.wind_speed_80m[at], data.hourly.wind_speed_120m[at]];
-    const chance = data.hourly.precipitation_probability[at];
-    const visibility = data.hourly.visibility[at];
-    const strongest = Math.max(wind || 0, high[0] || 0, high[1] || 0);
+    const end = new Date(planned.getTime() + HOURS * 3600000);
     const issues = [];
-    const stop = (text) => issues.push({ level: "stop", text });
-    const warn = (text) => issues.push({ level: "warn", text });
+    const add = (level, text) => {
+      if (!issues.some((i) => i.text === text)) issues.push({ level, text });
+    };
+    const stop = (text) => add("stop", text);
+    const warn = (text) => add("warn", text);
     const limit = maxWind || 38;
     const limitText = maxWind ? `limit dronu ${maxWind} km/h` : `opatrný limit ${limit} km/h, limit tvojho dronu nepoznám`;
 
-    if (strongest > limit || gusts > limit) stop(`Vietor alebo nárazy prekračujú ${limitText}.`);
-    else if (strongest > limit * 0.65 || gusts > limit * 0.75) warn(`Silnejší vietor (${limitText}).`);
-    if (code >= 95) stop("Búrka.");
-    else if (code === 45 || code === 48) stop("Hmla: drona neuvidíš a na vrtuliach sa môže tvoriť námraza.");
-    else if (rain > 0 || code >= 51) stop("Zrážky: bežné drony nie sú vodotesné.");
-    else if (chance >= 50) warn(`Pravdepodobnosť zrážok ${Math.round(chance)} %.`);
-    if (visibility !== null && visibility < 3000) stop("Veľmi slabá viditeľnosť.");
-    else if (visibility !== null && visibility < 6000) warn("Znížená viditeľnosť.");
-    if (temp < -10 || temp > 40) stop("Teplota je mimo bežného prevádzkového rozsahu drona.");
-    else if (temp < 5) warn("Chlad: batéria vydrží kratšie. Zahrej ju a skráť let.");
-    if (temp <= 3 && humidity >= 85) warn("Riziko námrazy na vrtuliach.");
+    const hours = [];
+    let strongest = 0;
+    for (let i = 0; i <= HOURS && at + i < data.hourly.time.length; i++) {
+      const hour = { label: now && i === 0 ? "teraz" : data.hourly.time[at + i].slice(11) };
+      HOURLY.forEach((key) => {
+        const current = now && i === 0 ? data.current[key] : undefined;
+        hour[key] = current !== undefined ? current : (data.hourly[key] || [])[at + i];
+      });
+      hours.push(hour);
+      const { weather_code: code, temperature_2m: temp, relative_humidity_2m: humidity, visibility } = hour;
+      const top = Math.max(hour.wind_speed_10m || 0, hour.wind_speed_80m || 0, hour.wind_speed_120m || 0);
+      const gusts = hour.wind_gusts_10m;
+      strongest = Math.max(strongest, top);
+      if (top > limit || gusts > limit) stop(`Vietor alebo nárazy prekračujú ${limitText}.`);
+      else if (top > limit * 0.65 || gusts > limit * 0.75) warn(`Silnejší vietor (${limitText}).`);
+      if (code >= 95) stop("Búrka.");
+      else if (code === 45 || code === 48) stop("Hmla: drona neuvidíš a na vrtuliach sa môže tvoriť námraza.");
+      else if (hour.precipitation > 0 || code >= 51) stop("Zrážky: bežné drony nie sú vodotesné.");
+      else if (hour.precipitation_probability >= 50) warn("Možné zrážky (pravdepodobnosť aspoň 50 %).");
+      if (typeof visibility === "number" && visibility < 3000) stop("Veľmi slabá viditeľnosť.");
+      else if (typeof visibility === "number" && visibility < 6000) warn("Znížená viditeľnosť.");
+      if (temp < -10 || temp > 40) stop("Teplota je mimo bežného prevádzkového rozsahu drona.");
+      else if (temp < 5) warn("Chlad: batéria vydrží kratšie. Zahrej ju a skráť let.");
+      if (temp <= 3 && humidity >= 85) warn("Riziko námrazy na vrtuliach.");
+    }
 
     const day = data.daily.time.indexOf(stamp(planned).slice(0, 10));
-    let light = "";
+    let sun = "";
     if (day >= 0) {
       const [rise, set] = [data.daily.sunrise[day], data.daily.sunset[day]];
-      light = `východ ${rise.slice(11)}, západ ${set.slice(11)}`;
-      if (stamp(planned) < rise || stamp(planned) > set) {
-        warn("Let za tmy: dron musí mať zapnuté zelené blikajúce svetlo a stále ho musíš vidieť.");
+      const noon = Math.round((minutes(rise) + minutes(set)) / 2);
+      sun = `východ ${rise.slice(11)}, poludnie ${pad(Math.floor(noon / 60))}:${pad(noon % 60)}, `
+        + `západ ${set.slice(11)}`;
+      if (stamp(planned) < rise || stamp(end) > set) {
+        warn("Časť týchto 3 hodín je za tmy: dron musí mať zapnuté zelené blikajúce svetlo a stále ho musíš vidieť.");
       }
     }
-    const round = (n) => (n === null || n === undefined ? "?" : Math.round(n));
-    const rows = [
-      ["Čas údajov", now ? `teraz (${data.current.time.slice(11)})` : `predpoveď ${data.hourly.time[at].replace("T", " ")}`],
-      ["Obloha", sky(code)],
-      ["Teplota", `${round(temp)} °C, vlhkosť ${round(humidity)} %`],
-      ["Vietor 10 m", `${round(wind)} km/h od ${COMPASS[Math.round((from || 0) / 45) % 8]}`],
-      ["Nárazy", `${round(gusts)} km/h`],
-      ["Vietor 80 / 120 m", `${round(high[0])} / ${round(high[1])} km/h`],
-      ["Zrážky", `${rain || 0} mm, pravdepodobnosť ${round(chance)} %`],
-      ["Viditeľnosť", visibility === null || visibility === undefined ? "?" : `${(visibility / 1000).toFixed(1).replace(".", ",")} km`],
-    ];
-    if (light) rows.push(["Slnko", light]);
-    return { rows, issues, wind: Math.round(strongest) };
+    const index = kpBetween(kpValues, planned.getTime(), end.getTime());
+    if (index >= 5) stop("Kp 5 a viac: geomagnetická búrka, GPS môže byť nepresná.");
+    else if (index >= 4) warn("Zvýšený Kp index: sleduj počet satelitov a polohu drona.");
+    issues.sort((a, b) => Number(b.level === "stop") - Number(a.level === "stop"));
+    const table = { heads: hours.map((h) => h.label),
+      rows: WEATHER_ROWS.map(([label, read]) => [label, ...hours.map(read)]) };
+    return { table, issues, sun, kp: index === null ? "nezistený" : comma(index), wind: Math.round(strongest) };
   }
 
   /* ---------- rizikove miesta z OpenStreetMap ---------- */
@@ -353,34 +394,35 @@ const Preflight = (() => {
   }
 
   /* ---------- otazka pre AI ---------- */
+  // iba to, co sa tyka letu: zony zo zoznamu letisk a z mapy
+  const ZONES = ["airport", "airfield", "heliport", "military", "prison", "protected"];
+
   const INSTRUCTIONS = `TVOJA ÚLOHA
-Si poradca pre bezpečnosť a zákonnosť letu dronom. Hovoríš s prevádzkovateľom drona pred štartom. Predvídaj hrozby, na ktoré sám nemusí myslieť, a jasne ho varuj. Nerozhoduješ za neho: rozhodnutie o štarte a zodpovednosť za porušenie pravidiel sú jeho. Neraď, ako obmedzenie obísť alebo skryť.
+Si rýchly poradca pilota drona pred štartom. Odpovedz čo najrýchlejšie a krátko.
 
 AKO PRACOVAŤ
-1. Vyhľadaj na webe aktuálne informácie pre uvedené súradnice, dátum a čas. Ak na webe hľadať nevieš, napíš to hneď v prvom riadku.
-2. Pravidlá a zóny over v oficiálnych zdrojoch štátu, v ktorom súradnice ležia (na Slovensku Dopravný úrad, Ministerstvo dopravy, Ministerstvo obrany, Letové prevádzkové služby). Pri každom údaji uveď odkaz a dátum.
-3. Čo nevieš overiť, označ slovom NEOVERENÉ. Nikdy netvrď, že sa smie lietať, ak to nevyplýva z oficiálneho zdroja.
-4. Údaje z appky ber ako pomôcku. Môžu byť neúplné alebo chybné: over ich a doplň, čo chýba.
-5. Ak ti chýba dôležitý údaj, opýtaj sa.
+1. Rieš iba počasie od času štartu na 3 hodiny dopredu a bezletové zóny v okolí. O ničom inom nepíš: terén, vodu, rybárske a ochranárske pravidlá, zvieratá, kliešte, cesty, vedenia, mobilný signál, najbližšiu pomoc ani doklady nerieš.
+2. Hodnoty z appky nižšie znova nehľadaj, použi ich.
+3. Na webe hľadaj najviac 3-krát: METAR a TAF najbližšieho letiska (výška základne oblačnosti, viditeľnosť, javy), bezletové zóny z oficiálneho zdroja a to, čo v údajoch appky chýba. Ak na webe hľadať nevieš, napíš to hneď pod verdiktom.
+4. Čo nenájdeš hneď, označ NEOVERENÉ a ďalej nehľadaj. Nič si nevymýšľaj.
+5. Nikdy netvrď, že sa smie lietať, ak to nevyplýva z oficiálneho zdroja. Rozhodnutie o štarte je na pilotovi. Neraď, ako obmedzenie obísť.
 
-ČO PREVERIŤ
-A. Počasie teraz a v čase letu: vietor pri zemi aj v 80 a 120 m, nárazy, zrážky, hmla, viditeľnosť, teplota, námraza, geomagnetická aktivita (Kp) a vplyv na GPS, východ a západ slnka. Vyhodnoť, ako to ovplyvní tento konkrétny dron, batériu a návrat.
-B. Vzdušný priestor: letiská a heliporty, CTR, ATZ, zakázané a obmedzené priestory, stále aj dočasné zemepisné zóny pre drony vrátane vojenských, NOTAM, platné výšky.
-C. Miesta s obmedzením alebo citlivé v celom okruhu: cintoríny, školy, nemocnice, väznice, vojenské a štátne objekty, energetika a kritická infraštruktúra, priemysel, národné parky a chránené územia, zhromaždenia a podujatia, obývané územie, cesty, železnice, elektrické vedenia.
-D. Môj dron a doklady: v akej podkategórii smiem letieť, odstup od ľudí a budov, najväčšia výška, priamy dohľad, čo mi chýba.
-E. Hrozby počas letu: prekážky a výška návratu domov, rušenie signálu a kompasu, strata spojenia, vtáky a zver, iné lietadlá, ľudia na mieste štartu, súkromie, chlad batérie.
-F. Povolenia: ktoré potrebujem, kto ich vydáva, kontakt, lehota a či sa to do plánovaného času dá stihnúť.
-
-TVAR ODPOVEDE (po slovensky, stručne a zrozumiteľne)
+TVAR ODPOVEDE (po slovensky, bez úvodu a bez dlhých vysvetlení)
 Prvý riadok je verdikt, presne jeden z týchto:
 VERDIKT: NEODPORÚČAM ŠTARTOVAŤ
 VERDIKT: NAJPRV OVER A VYBAV
 VERDIKT: NENAŠIEL SOM PREKÁŽKU (nie je to povolenie)
-Potom v tomto poradí: VAROVANIA (od najvážnejšieho), POČASIE, ČO UROBIŤ PRED ŠTARTOM (číslované kroky), NEOVERENÉ, ZDROJE.
-Na úplný koniec daj blok kódu, ktorý si appka prečíta a zakreslí do mapy. Jeden riadok = jedno miesto:
+Potom iba:
+POČASIE: tabuľka po hodinách (obloha, teplota, rosný bod, vietor pri zemi a vo výške, nárazy, smer, pravdepodobnosť zrážok, oblačnosť a výška jej základne, viditeľnosť).
+SLNKO: východ, poludnie, západ.
+GPS: Kp index, viditeľné a zamknuté satelity (bez spoľahlivého zdroja napíš NEOVERENÉ, skontrolujem ich v appke drona).
+BEZLETOVÉ ZÓNY V OKOLÍ: počet, názvy, vzdialenosť a jedna veta o podmienkach.
+VAROVANIA: najviac 3, iba k počasiu a zónam.
+ZDROJE: odkaz a dátum.
+Na úplný koniec daj blok kódu, ktorý si appka zakreslí do mapy, iba so zónami a najviac 6 riadkov. Jeden riadok = jedno miesto:
 ZAKAZ | šírka | dĺžka | polomer v metroch | názov | krátky dôvod
 POZOR | šírka | dĺžka | polomer v metroch | názov | krátky dôvod
-ZAKAZ použi pre zákaz alebo obmedzenie letu, POZOR pre riziko alebo citlivé miesto. Súradnice píš s desatinnou bodkou, napríklad:
+ZAKAZ použi pre zákaz alebo obmedzenie letu, POZOR pre iné upozornenie k zóne. Súradnice píš s desatinnou bodkou, napríklad:
 \`\`\`
 #MAPA
 ZAKAZ | 48.00000 | 17.00000 | 500 | príklad názvu | príklad dôvodu
@@ -388,23 +430,26 @@ ZAKAZ | 48.00000 | 17.00000 | 500 | príklad názvu | príklad dôvodu
 \`\`\`
 Riadok s príkladom do svojej odpovede nedávaj. Súradnice si nevymýšľaj: uveď iba miesta, ktorých polohu poznáš zo zdroja.`;
 
-  function prompt({ now, planned, place, height, drone, pilot, flight, weather: sky_, risks, errors }) {
+  function prompt({ now, planned, until, place, height, drone, weather: sky_, risks, checked, errors }) {
     const lines = [INSTRUCTIONS, "", "MÔJ LET",
-      `Teraz je ${now}. Plánovaný štart: ${planned}.`,
+      `Teraz je ${now}. Zaujíma ma čas od ${planned} do ${until}.`,
       `Miesto štartu: GPS ${place.lat.toFixed(6)}, ${place.lon.toFixed(6)}`
-        + `${place.town ? `, pri obci ${place.town}` : ""}${place.object ? `, objekt: ${place.object}` : ""}.`,
-      `Plánovaná výška najviac ${height} m nad zemou.`, drone, ...pilot];
-    if (flight) lines.push(flight);
-    if (sky_ && sky_.rows) {
-      lines.push("", "POČASIE PODĽA APPKY (Open-Meteo)", ...sky_.rows.map(([label, value]) => `- ${label}: ${value}`),
-        ...sky_.issues.map((i) => `- upozornenie: ${i.text}`));
-    } else lines.push("", "POČASIE: appka ho nezistila, zisti ho sám.");
-    lines.push("", "RIZIKÁ PODĽA APPKY (OpenStreetMap a zoznam letísk)");
-    if (!risks || !risks.length) lines.push("- appka žiadne nevypísala; neznamená to, že tam nie sú");
+        + `${place.town ? `, pri obci ${place.town}` : ""}.`,
+      `Plánovaná výška najviac ${height} m nad zemou.`, drone];
+    if (sky_ && sky_.table) {
+      lines.push("", `POČASIE Z APPKY (Open-Meteo), stĺpce: ${sky_.table.heads.join(" | ")}`,
+        ...sky_.table.rows.map(([label, ...values]) => `- ${label}: ${values.join(" | ")}`),
+        `Slnko: ${sky_.sun || "nezistené"}.`, `Kp index (NOAA), najvyšší v tomto čase: ${sky_.kp}.`,
+        ...sky_.issues.map((i) => `- upozornenie appky: ${i.text}`));
+    } else lines.push("", "POČASIE: appka ho nemá, zisti ho sám.");
+    lines.push("", "ZÓNY PODĽA APPKY (zoznam letísk SR a OpenStreetMap)");
+    const zones = (risks || []).filter((r) => ZONES.includes(r.type)).slice(0, 8);
+    if (!zones.length) lines.push("- appka žiadne nevypísala; neznamená to, že tam nie sú");
     else {
-      lines.push(...risks.slice(0, 25).map((r) => `- ${r.title} (${r.inside ? "štart je v tomto pásme alebo vnútri"
+      lines.push(...zones.map((r) => `- ${r.title} (${r.inside ? "štart je v tomto pásme alebo vnútri"
         : `${Lookup.formatDistance(r.metres)} od štartu`}) [${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}]`));
     }
+    if (!checked) lines.push("- appka mapu okolia neskontrolovala celú, zóny over sám");
     (errors || []).forEach((e) => lines.push(`- POZOR: ${e}`));
     return lines.join("\n");
   }
@@ -440,5 +485,6 @@ Riadok s príkladom do svojej odpovede nedávaj. Súradnice si nevymýšľaj: uv
     return { items, verdict, skipped };
   }
 
-  return { AIRPORTS, subcategory, documents, weather, assess, hazards, prompt, parse, stamp };
+  return { AIRPORTS, HOURS, subcategory, documents, weather, kpList, assess, airports, hazards, prompt, parse,
+    stamp };
 })();
