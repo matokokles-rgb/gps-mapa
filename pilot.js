@@ -355,8 +355,9 @@ function providersHtml(topic) {
 
 function quickState(place) {
   const sky = skyFor(place);
-  if (!sky) return "Načítavam počasie do otázky, počkaj chvíľu.";
-  return sky.error ? "Počasie som nezistil, AI ho vyhľadá sama." : "Počasie na 3 hodiny je pripravené v otázke.";
+  if (!sky) return "Načítavam počasie. Počkaj, kým bude pripravené.";
+  return sky.error ? "Počasie som nezistil. Skontroluj signál, zavri okno AI a otvor ho znova."
+    : "Počasie na 3 hodiny je pripravené. Môžeš ťuknúť na Claude.";
 }
 
 /* Prva obrazovka AI: tlacidlo so sprievodcom a hned pod nim ikona AI. */
@@ -375,7 +376,7 @@ function quickHtml(place) {
 
 const HOWTO = '<ol class="howto"><li>Ťukni na ikonu <b>Claude</b> (alebo Iná AI). Otázka sa <b>sama skopíruje</b> a '
   + "otvorí sa stránka AI. Prvýkrát sa možno budeš musieť prihlásiť.</li><li>Ťukni do poľa na písanie, podrž prst a "
-  + "vyber <b>Vložiť</b> (Paste).</li><li>Odošli. Ak AI ponúka vyhľadávanie na webe (Search), zapni ho.</li>"
+  + "vyber <b>Vložiť</b> (Paste).</li><li>Odošli. Vyhľadávanie na webe (Search) netreba.</li>"
   + "<li>Počkaj na celú odpoveď a skopíruj ju (ikona dvoch štvorčekov pod odpoveďou, Copy).</li>"
   + "<li>Zavri stránku AI (Hotovo, Done) a pokračuj krokom 4.</li></ol>";
 
@@ -383,8 +384,8 @@ function stepAsk() {
   const unsaved = pilotReady() ? "" : '<div class="note warning">Údaje v kroku 0 nie sú uložené. Do otázky pôjde '
     + "to, čo je teraz vybraté.</div>";
   return unsaved + HOWTO + providersHtml("drone")
-    + '<div class="note">Otázka pýta iba počasie na 3 hodiny od času štartu a bezletové zóny. Doklady sa '
-    + "neposielajú.</div>";
+    + '<div class="note">AI dostane údaje z appky a odpovie 5 riadkami bez hľadania na webe. Dočasné zákazy a '
+    + "NOTAM neoverí. Doklady sa neposielajú.</div>";
 }
 
 function stepAnswer(place) {
@@ -397,18 +398,19 @@ function stepAnswer(place) {
       result += `<div class="verdict${bad ? "" : " warn"}"><b>${esc(saved.verdict)}</b>`
         + "<span>Podľa AI. Nie je to povolenie, rozhodnutie je na tebe.</span></div>";
     }
-    result += saved.ai.length
-      ? "<h3>Varovania od AI na mape</h3>" + saved.ai.map((r, i) =>
+    result += notes(saved.answer.split(/\r?\n/).map((line) => line.replace(/[*`#]/g, "").trim())
+      .filter((line) => line && !/^VERDIKT/i.test(line)).slice(0, 8).map((line) => ({ level: "info", text: line })));
+    if (saved.ai.length) {
+      result += "<h3>Varovania od AI na mape</h3>" + saved.ai.map((r, i) =>
         `<button class="risk ${r.level}" data-act="risk-go" data-ai="1" data-index="${i}"><b>${esc(r.title)}</b>`
         + `<small>${esc(Lookup.formatDistance(r.metres))} od štartu. ${esc(r.text)}</small></button>`).join("")
-        + '<button class="button primary full" data-act="check-map">Ukázať červené miesta na mape</button>'
-      : '<div class="note warning">V odpovedi som nenašiel miesta na zakreslenie. Skontroluj, či je skopírovaná celá, '
-        + "alebo AI napíš: Pošli mi znova blok #MAPA.</div>";
+        + '<button class="button primary full" data-act="check-map">Ukázať červené miesta na mape</button>';
+    }
   }
-  return '<div class="note">Skopírovanú odpoveď vlož sem. Appka z nej zakreslí varovania na mapu.</div>'
-    + '<button class="button primary full" data-act="answer-paste">Vložiť zo schránky a zakresliť</button>'
+  return '<div class="note">Skopírovanú odpoveď vlož sem. Appka ju ukáže v piatich riadkoch.</div>'
+    + '<button class="button primary full" data-act="answer-paste">Vložiť odpoveď zo schránky</button>'
     + `<textarea id="ai-answer" data-answer placeholder="Alebo sem podrž prst a vlož odpoveď">${esc(text)}</textarea>`
-    + '<button class="button full" data-act="answer-apply">Zakresliť vložený text</button>' + result;
+    + '<button class="button full" data-act="answer-apply">Uložiť vložený text</button>' + result;
 }
 
 function pilotHtml(place) {
@@ -510,7 +512,7 @@ function applyAnswer(text) {
     toast("Najprv vlož odpoveď AI.");
     return;
   }
-  if (text.includes("TVOJA ÚLOHA") && text.includes("AKO PRACOVAŤ")) {
+  if (text.includes("Si rýchly poradca pilota drona") || text.includes("MÔJ LET")) {
     toast("Toto je otázka, nie odpoveď. V AI skopíruj odpoveď.");
     return;
   }
@@ -523,7 +525,7 @@ function applyAnswer(text) {
   drawRisks();
   droneRedraw();
   showStep(4);
-  toast(`Zakreslené miesta: ${found.items.length}${found.skipped ? `, vynechané: ${found.skipped}` : ""}`);
+  toast(found.items.length ? `Odpoveď je uložená, miesta na mape: ${found.items.length}` : "Odpoveď je uložená.");
 }
 
 /* ---------- ovladanie ---------- */

@@ -397,38 +397,15 @@ const Preflight = (() => {
   // iba to, co sa tyka letu: zony zo zoznamu letisk a z mapy
   const ZONES = ["airport", "airfield", "heliport", "military", "prison", "protected"];
 
-  const INSTRUCTIONS = `TVOJA ÚLOHA
-Si rýchly poradca pilota drona pred štartom. Odpovedz čo najrýchlejšie a krátko.
+  const INSTRUCTIONS = `Si rýchly poradca pilota drona. Odpovedz hneď. Nehľadaj na webe, nepoužívaj nástroje ani zoznam úloh. Použi iba údaje z appky nižšie. Nič si nevymýšľaj. Ak údaj chýba, napíš "chýba".
 
-AKO PRACOVAŤ
-1. Rieš iba počasie od času štartu na 3 hodiny dopredu a bezletové zóny v okolí. O ničom inom nepíš: terén, vodu, rybárske a ochranárske pravidlá, zvieratá, kliešte, cesty, vedenia, mobilný signál, najbližšiu pomoc ani doklady nerieš.
-2. Hodnoty z appky nižšie znova nehľadaj, použi ich.
-3. Na webe hľadaj najviac 3-krát: METAR a TAF najbližšieho letiska (výška základne oblačnosti, viditeľnosť, javy), bezletové zóny z oficiálneho zdroja a to, čo v údajoch appky chýba. Ak na webe hľadať nevieš, napíš to hneď pod verdiktom.
-4. Čo nenájdeš hneď, označ NEOVERENÉ a ďalej nehľadaj. Nič si nevymýšľaj.
-5. Nikdy netvrď, že sa smie lietať, ak to nevyplýva z oficiálneho zdroja. Rozhodnutie o štarte je na pilotovi. Neraď, ako obmedzenie obísť.
+Odpovedz po slovensky presne týmito 5 riadkami, bez úvodu, tabuliek, zdrojov a vysvetlení:
 
-TVAR ODPOVEDE (po slovensky, bez úvodu a bez dlhých vysvetlení)
-Prvý riadok je verdikt, presne jeden z týchto:
-VERDIKT: NEODPORÚČAM ŠTARTOVAŤ
-VERDIKT: NAJPRV OVER A VYBAV
-VERDIKT: NENAŠIEL SOM PREKÁŽKU (nie je to povolenie)
-Potom iba:
-POČASIE: tabuľka po hodinách (obloha, teplota, rosný bod, vietor pri zemi a vo výške, nárazy, smer, pravdepodobnosť zrážok, oblačnosť a výška jej základne, viditeľnosť).
-SLNKO: východ, poludnie, západ.
-GPS: Kp index, viditeľné a zamknuté satelity (bez spoľahlivého zdroja napíš NEOVERENÉ, skontrolujem ich v appke drona).
-BEZLETOVÉ ZÓNY V OKOLÍ: počet, názvy, vzdialenosť a jedna veta o podmienkach.
-VAROVANIA: najviac 3, iba k počasiu a zónam.
-ZDROJE: odkaz a dátum.
-Na úplný koniec daj blok kódu, ktorý si appka zakreslí do mapy, iba so zónami a najviac 6 riadkov. Jeden riadok = jedno miesto:
-ZAKAZ | šírka | dĺžka | polomer v metroch | názov | krátky dôvod
-POZOR | šírka | dĺžka | polomer v metroch | názov | krátky dôvod
-ZAKAZ použi pre zákaz alebo obmedzenie letu, POZOR pre iné upozornenie k zóne. Súradnice píš s desatinnou bodkou, napríklad:
-\`\`\`
-#MAPA
-ZAKAZ | 48.00000 | 17.00000 | 500 | príklad názvu | príklad dôvodu
-#KONIEC
-\`\`\`
-Riadok s príkladom do svojej odpovede nedávaj. Súradnice si nevymýšľaj: uveď iba miesta, ktorých polohu poznáš zo zdroja.`;
+VERDIKT: NEODPORÚČAM ŠTARTOVAŤ / NAJPRV OVER A VYBAV / NENAŠIEL SOM PREKÁŽKU (nie je to povolenie)
+POČASIE 3 h: obloha, teplota, zrážky, viditeľnosť
+VIETOR: pri zemi, vo výške, nárazy, smer
+ZÓNY: letiská a zakázané miesta z údajov (NOTAM neoverený)
+POZOR: jedna najdôležitejšia vec pred štartom`;
 
   function prompt({ now, planned, until, place, height, drone, weather: sky_, risks, checked, errors }) {
     const lines = [INSTRUCTIONS, "", "MÔJ LET",
@@ -441,7 +418,7 @@ Riadok s príkladom do svojej odpovede nedávaj. Súradnice si nevymýšľaj: uv
         ...sky_.table.rows.map(([label, ...values]) => `- ${label}: ${values.join(" | ")}`),
         `Slnko: ${sky_.sun || "nezistené"}.`, `Kp index (NOAA), najvyšší v tomto čase: ${sky_.kp}.`,
         ...sky_.issues.map((i) => `- upozornenie appky: ${i.text}`));
-    } else lines.push("", "POČASIE: appka ho nemá, zisti ho sám.");
+    } else lines.push("", "POČASIE: chýba. Bez počasia nepíš, že si nenašiel prekážku.");
     lines.push("", "ZÓNY PODĽA APPKY (zoznam letísk SR a OpenStreetMap)");
     const zones = (risks || []).filter((r) => ZONES.includes(r.type)).slice(0, 8);
     if (!zones.length) lines.push("- appka žiadne nevypísala; neznamená to, že tam nie sú");
@@ -449,7 +426,10 @@ Riadok s príkladom do svojej odpovede nedávaj. Súradnice si nevymýšľaj: uv
       lines.push(...zones.map((r) => `- ${r.title} (${r.inside ? "štart je v tomto pásme alebo vnútri"
         : `${Lookup.formatDistance(r.metres)} od štartu`}) [${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}]`));
     }
-    if (!checked) lines.push("- appka mapu okolia neskontrolovala celú, zóny over sám");
+    if (!checked) {
+      lines.push("- ZÓNY SÚ NEÚPLNÉ: appka celú mapu okolia nepreverila, iba letiská zo zoznamu a uložené miesta. "
+        + "Napíš to v riadku ZÓNY.");
+    }
     (errors || []).forEach((e) => lines.push(`- POZOR: ${e}`));
     return lines.join("\n");
   }
