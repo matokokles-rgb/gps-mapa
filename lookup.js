@@ -609,8 +609,12 @@ const Lookup = (() => {
     return out;
   }
 
-  /* Vodne toky a vodne plochy z jednej dlazdice (format Mapbox Vector Tile). */
-  function decodeTile(buffer, tileX, tileY) {
+  // vrstva dlazdice -> povolene typy prvkov (bod 1, ciara 2, plocha 3)
+  // nazov vodnej plochy byva bod alebo ciara
+  const WATER_LAYERS = { water: [3], waterway: [2], water_name: [1, 2] };
+
+  /* Prvky vybranych vrstiev z jednej dlazdice (format Mapbox Vector Tile). */
+  function decodeTile(buffer, tileX, tileY, layers = WATER_LAYERS) {
     const text = new TextDecoder();
     const found = [];
     const size = 2 ** TILE_ZOOM;
@@ -619,7 +623,7 @@ const Lookup = (() => {
       const parts = fields(layer);
       const all = (wanted) => parts.filter(([n]) => n === wanted).map(([, value]) => value);
       const name = text.decode(all(1)[0]);
-      if (!["waterway", "water", "water_name"].includes(name)) return;
+      if (!own(layers, name)) return;
       const keys = all(3).map((k) => text.decode(k));
       const values = all(4).map((v) => {
         const entry = fields(v)[0];
@@ -633,9 +637,7 @@ const Lookup = (() => {
       all(2).forEach((feature) => {
         const data = Object.fromEntries(fields(feature));
         const type = data[3];
-        // plocha 3, ciara 2; nazov vodnej plochy byva bod 1 alebo ciara
-        const fits = name === "water" ? type === 3 : name === "waterway" ? type === 2 : type < 3;
-        if (!fits || !data[4]) return;
+        if (!layers[name].includes(type) || !data[4]) return;
         const properties = {};
         const pairs = data[2] ? packed(data[2]) : [];
         for (let i = 0; i + 1 < pairs.length; i += 2) properties[keys[pairs[i]]] = values[pairs[i + 1]];
@@ -660,7 +662,7 @@ const Lookup = (() => {
             else line.push(point(x, y));
           }
         }
-        found.push({ layer: name, className: properties.class,
+        found.push({ layer: name, className: properties.class, subclass: properties.subclass,
           name: properties["name:sk"] || properties.name || null, lines });
       });
     });
@@ -669,14 +671,18 @@ const Lookup = (() => {
 
   let tilePattern = null;
 
-  async function tile(x, y) {
-    return Store.cached(`ofm:${TILE_ZOOM}/${x}/${y}`, async () => {
-      if (!tilePattern) tilePattern = (await getJson(TILES, 8000)).tiles[0];
-      const url = tilePattern.replace("{z}", TILE_ZOOM).replace("{x}", x).replace("{y}", y);
+  /* Stiahne dlazdicu a ulozi z nej to, co vrati convert. */
+  async function loadTile(prefix, x, y, layers, convert = (features) => features) {
+    return Store.cached(`${prefix}:${TILE_ZOOM}/${x}/${y}`, async () => {
+      if (!tilePattern) {
+        tilePattern = getJson(TILES, 8000).then((data) => data.tiles[0]);
+        tilePattern.catch(() => { tilePattern = null; });
+      }
+      const url = (await tilePattern).replace("{z}", TILE_ZOOM).replace("{x}", x).replace("{y}", y);
       try {
         const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
         if (!response.ok) throw new Error(`server odpovedal chybou ${response.status}`);
-        return decodeTile(await response.arrayBuffer(), x, y);
+        return convert(decodeTile(await response.arrayBuffer(), x, y, layers));
       } catch (error) {
         tilePattern = null;                 // nabuduce si adresu vypyta znova
         throw error;
@@ -684,17 +690,25 @@ const Lookup = (() => {
     });
   }
 
-  /* Vsetky vodne prvky z dlazdic, ktore zasahuju do okolia bodu. */
-  async function tilesAround(lat, lon, reach) {
+  const tile = (x, y) => loadTile("ofm", x, y, WATER_LAYERS);
+
+  /* Cisla [x, y] dlazdic, ktore zasahuju do okolia bodu. */
+  function tileNumbers(lat, lon, reach) {
     const size = 2 ** TILE_ZOOM;
     const column = (x) => Math.floor((x + 180) / 360 * size);
     const row = (y) => Math.floor((1 - Math.asinh(Math.tan(rad(y))) / Math.PI) / 2 * size);
     const high = reach / 110540;
     const wide = reach / (111320 * Math.cos(rad(lat)));
-    const wanted = [];
+    const numbers = [];
     for (let x = column(lon - wide); x <= column(lon + wide); x++) {
-      for (let y = row(lat + high); y <= row(lat - high); y++) wanted.push(tile(x, y));
+      for (let y = row(lat + high); y <= row(lat - high); y++) numbers.push([x, y]);
     }
+    return numbers;
+  }
+
+  /* Vsetky vodne prvky z dlazdic, ktore zasahuju do okolia bodu. */
+  async function tilesAround(lat, lon, reach) {
+    const wanted = tileNumbers(lat, lon, reach).map(([x, y]) => tile(x, y));
     return (await Promise.all(wanted)).flat();
   }
 
@@ -869,5 +883,6 @@ const Lookup = (() => {
     };
   }
 
-  return { details, nearby, rivers, quick, wiki, classify, distance, formatDistance };
+  return { details, nearby, rivers, quick, wiki, classify, distance, formatDistance,
+    direction, nearestOnLine, detailsOf, getJson, loadTile, tileNumbers };
 })();

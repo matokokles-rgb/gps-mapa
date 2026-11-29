@@ -17,6 +17,8 @@
 <body>
 
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4.500M12 17.300v.200"/></symbol>
+  <symbol id="i-drone" viewBox="0 0 24 24"><circle cx="5.500" cy="5.500" r="3"/><circle cx="18.500" cy="5.500" r="3"/><circle cx="5.500" cy="18.500" r="3"/><circle cx="18.500" cy="18.500" r="3"/><path d="M7.600 7.600l2.400 2.400M16.400 7.600L14 10M7.600 16.400L10 14M16.400 16.400L14 14"/><rect x="10" y="10" width="4" height="4" rx="1"/></symbol>
   <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></symbol>
   <symbol id="i-waves" viewBox="0 0 24 24"><path d="M3 7c2.2-2 4.3-2 6 0s3.8 2 6 0 3.8-2 6 0M3 12.5c2.2-2 4.3-2 6 0s3.8 2 6 0 3.8-2 6 0M3 18c2.2-2 4.3-2 6 0s3.8 2 6 0 3.8-2 6 0"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M12 20V5M6 11l6-6 6 6"/></symbol>
@@ -57,7 +59,10 @@
 
 <div class="owner">Martin Kokles 1971</div>
 
+<div id="drone-chip" class="glass drone-chip" hidden></div>
+
 <div class="tools">
+  <button id="ai-button" class="glass ai-open" aria-label="Opýtať sa AI">AI</button>
   <button id="packs-button" class="glass" aria-label="Balíky"><svg class="icon"><use href="#i-layers"/></svg></button>
   <button id="river-button" class="glass" aria-label="Rieka"><svg class="icon"><use href="#i-waves"/></svg></button>
   <button id="locate" class="glass" aria-label="Moja poloha"><svg class="icon"><use href="#i-target"/></svg></button>
@@ -71,6 +76,14 @@
   <button id="sheet-handle" class="handle" aria-label="Zväčšiť alebo zmenšiť panel"><i></i></button>
   <header id="sheet-head" class="object-head"></header>
   <div id="sheet-body" class="object-body"></div>
+</section>
+
+<section id="ai" class="ai-panel glass" aria-label="Opýtať sa AI" hidden>
+  <header class="object-head">
+    <div class="object-title"><small id="ai-kicker">Opýtať sa AI</small><h2 id="ai-title"></h2></div>
+    <button id="ai-close" class="icon-button" aria-label="Zavrieť"><svg class="icon"><use href="#i-close"/></svg></button>
+  </header>
+  <div id="ai-body" class="object-body"></div>
 </section>
 
 <section id="packs" class="packs" aria-label="Balíky" hidden>
@@ -99,6 +112,8 @@
 <script src="data.js"></script>
 <script src="lookup.js"></script>
 <script src="draw.js"></script>
+<script src="sights.js"></script>
+<script src="drones.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

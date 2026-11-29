@@ -192,6 +192,7 @@ function openSheet(next) {
 
 function closeSheet() {
   clearTimeout(clickTimer);
+  closeAi();
   mode = null;
   pick = null;
   paintRun += 1;
@@ -208,6 +209,7 @@ function fillSheet(iconName, type, title, where, body, foot, key) {
   $("#sheet-head").innerHTML = `<span class="object-icon">${icon(iconName)}</span>`
     + `<div class="object-title"><small>${esc(type)}</small><h2>${esc(title)}</h2>`
     + (where ? `<p class="where">${icon("pin")}<span>${esc(where)}</span></p>` : "") + "</div>"
+    + '<button class="icon-button ai-open" data-act="ai" aria-label="Opýtať sa AI">AI</button>'
     + `<button class="icon-button" data-act="close" aria-label="Zavrieť">${icon("close")}</button>`;
   old.innerHTML = body + `<footer class="object-foot">${foot}</footer>`;
   $("#sheet").dataset.shown = key;
@@ -238,6 +240,680 @@ function whereText(place, areas) {
   const town = areas.find((a) => a.type === "obec");
   if (town) where += `${where ? " · " : ""}obec ${town.name}`;
   return where;
+}
+
+/* ================= zaujimavosti v okoli ================= */
+const SIGHTS_SHOWN = 20;          // kolko poloziek jednej skupiny sa vypise
+let hereSights = null;            // zoznam otvoreny v paneli "Kde som"
+let sightNumber = 0;
+
+/* Nazov dediny alebo mesta pre nadpis zoznamu. */
+function townName(place, areas) {
+  if (place && place.type !== "miesto") return place.name;
+  const area = areas.find((a) => /^(obec|dedina|mesto)/.test(a.type));
+  return area ? area.name : place ? place.name : "";
+}
+
+const currentSights = () => mode === "pick" ? pick && pick.sights : mode === "here" ? hereSights : null;
+
+/* Prekresli panel, ak je v nom tento zoznam. */
+function sightsChanged(list) {
+  if (currentSights() !== list) return;
+  if (mode === "pick") renderPick();
+  else renderHere();
+}
+
+function newSights(lat, lon, town, fromTap) {
+  const list = { id: ++sightNumber, lat, lon, town, fromTap, open: true, groups: new Set(),
+    loading: true, items: [], note: "", error: "", info: null };
+  Sights.around(lat, lon).then((answer) => {
+    list.items = answer.items;
+    list.note = answer.note;
+  }, (error) => {
+    list.error = navigator.onLine ? error.message : "Telefón je bez signálu a toto miesto nemáš v balíku.";
+  }).then(() => {
+    list.loading = false;
+    sightsChanged(list);
+  });
+  if (town) {
+    Sights.town(town, lat, lon).then((info) => {
+      list.info = info;
+      if (info) sightsChanged(list);
+    });
+  }
+  return list;
+}
+
+/* Tlacidlo "Zaujimavosti": otvori, zavrie alebo nacita zoznam. */
+function toggleSights() {
+  if (mode === "pick" && pick && pick.result) {
+    if (pick.sights) pick.sights.open = !pick.sights.open;
+    else {
+      pick.sights = newSights(pick.latlng.lat, pick.latlng.lng,
+        townName(pick.result.place, pick.result.areas), true);
+    }
+    renderPick();
+  } else if (mode === "here" && me) {
+    const moved = hereSights && Lookup.distance(hereSights.lat, hereSights.lon, me.lat, me.lon) > 300;
+    if (hereSights && !(moved && !hereSights.open)) hereSights.open = !hereSights.open;
+    else {
+      const spot = here && here.spot;
+      hereSights = newSights(me.lat, me.lon, spot ? townName(spot.place, spot.areas) : "", false);
+    }
+    renderHere();
+  }
+}
+
+function reloadSights() {
+  const old = currentSights();
+  if (!old) return;
+  const list = newSights(old.lat, old.lon, old.town, old.fromTap);
+  list.groups = old.groups;
+  if (mode === "pick") pick.sights = list;
+  else hereSights = list;
+  sightsChanged(list);
+}
+
+const aiButton = (label) =>
+  `<button class="button" data-act="ai"><b>AI</b>${esc(label)}</button>`;
+
+/* Udaje o polozke, ktora je prave ukazana na mape. */
+function sightInfo(list) {
+  const spot = pick.sight;
+  const item = pick.result.items[0];
+  let body = "";
+  if (item.details.length) body += `<div class="rows">${detailRows(item.details)}</div>`;
+  body += wikiBlock(item);
+  body += '<div class="actions">' + aiButton("Opýtať sa AI na toto miesto");
+  if (spot.osm) body += link(spot.osm, "external", "OpenStreetMap");
+  if (spot.name) {
+    const words = [spot.name, spot.name === list.town ? "" : list.town].join(" ").trim();
+    body += link(`https://www.google.com/search?q=${encodeURIComponent(words)}`, "search", "Hľadať na webe");
+  }
+  body += mapLinks(spot.lat, spot.lon) + "</div>";
+  return `<div class="sight-info">${body}</div>`;
+}
+
+function sightRows(list, group) {
+  const items = list.items.filter((i) => i.group === group);
+  const selected = mode === "pick" && pick.sight;
+  const rows = items.filter((spot, index) => index < SIGHTS_SHOWN || spot === selected).map((spot) => {
+    const active = spot === selected;
+    return `<button class="place sight${active ? " selected" : ""}" data-act="sight" data-id="${spot.id}">`
+      + `<span class="place-icon violet">${icon(spot.icon)}</span>`
+      + `<div><b>${esc(spot.name || spot.label)}</b><small>${esc(spot.name ? spot.label : "bez názvu")}</small></div>`
+      + `<span class="place-distance">${esc(spot.distance_text)}<small>${arrow(spot.direction)}`
+      + `${esc(spot.direction)}</small></span></button>${active ? sightInfo(list) : ""}`;
+  }).join("");
+  const more = items.length - SIGHTS_SHOWN;
+  return rows + (more > 0 ? `<div class="note">Vypisujem ${SIGHTS_SHOWN} najbližších, ďalších: ${more}.</div>` : "");
+}
+
+/* Rozbalovaci zoznam. town je nazov pre nadpis, kym zoznam este nie je otvoreny. */
+function sightsBlock(list, town) {
+  const name = list && list.open ? list.town || town : town || (list && list.town);
+  const open = Boolean(list && list.open);
+  let html = `<button class="sights-toggle${open ? " open" : ""}" data-act="sights" aria-expanded="${open}">`
+    + `${icon("star")}<span>Zaujímavosti v okolí${name ? `<b>${esc(name)}</b>` : ""}</span>`
+    + `${icon("arrow", "turn")}</button>`;
+  if (!open) return html;
+
+  html += '<div class="sights">';
+  if (list.info) {
+    const more = String(list.info.url || "").startsWith("https://")
+      ? `<div class="actions">${link(list.info.url, "external", "Celý článok")}</div>` : "";
+    const text = list.info.text.length > 400 ? `${list.info.text.slice(0, 400)}…` : list.info.text;
+    html += `<div class="wiki"><div class="wiki-title">${icon("book")}${esc(list.info.title)}</div>`
+      + `<p>${esc(text)}</p>${more}</div>`;
+  }
+  if (list.loading) {
+    html += skeletons + '<div class="note">Hľadám zaujímavosti…</div>';
+  } else if (list.error) {
+    html += `<div class="note">${esc(list.error)}</div><div class="actions">`
+      + `<button class="button" data-act="sights-retry">${icon("search")}Skúsiť znova</button></div>`;
+  } else {
+    const missing = [];
+    Sights.groups.forEach(([group, label, iconName]) => {
+      const count = list.items.filter((i) => i.group === group).length;
+      if (!count) {
+        if (group !== "other") missing.push(label.toLocaleLowerCase("sk"));
+        return;
+      }
+      const shownGroup = list.groups.has(group);
+      html += `<button class="sight-group${shownGroup ? " open" : ""}" data-act="sight-group" `
+        + `data-group="${group}" aria-expanded="${shownGroup}">${icon(iconName)}<b>${esc(label)}</b>`
+        + `<span>${count}</span>${icon("arrow", "turn")}</button>`;
+      if (shownGroup) html += sightRows(list, group);
+    });
+    if (list.note) html += `<div class="note">${esc(list.note)}</div>`;
+    if (!list.items.length) html += '<div class="note">V mape som tu žiadne zaujímavosti nenašiel.</div>';
+    else if (missing.length) html += `<div class="note">V mape tu nie je: ${esc(missing.join(", "))}.</div>`;
+    html += `<div class="note">Okruh 2 km od ${list.fromTap ? "ťuknutého miesta" : "tvojej polohy pri otvorení zoznamu"}, `
+      + "vzdušnou čiarou. Cyklotrasy: iba cyklochodníky z mapy, značené diaľkové trasy v údajoch nie sú.</div>";
+  }
+  if (!list.loading) html += `<div class="actions">${aiButton("Opýtať sa AI")}</div>`;
+  return `${html}</div>`;
+}
+
+/* Ukaze polozku zoznamu: nova karta, mapa a kruzok sa presunu na nu. */
+function showSight(id) {
+  const list = currentSights();
+  const spot = list && list.items.find((i) => i.id === id);
+  if (!spot) return;
+  const item = { id: spot.id, kind: "sight", number: 0, osm: spot.osm, name: spot.name, others: "",
+    address: "", type: spot.label, icon: spot.icon, inside: false, distance_text: spot.distance_text,
+    details: spot.details, wikidata: spot.wikidata, wikipedia: spot.wikipedia, shape: spot.shape };
+  clearTimeout(clickTimer);
+  const latlng = L.latLng(spot.lat, spot.lon);
+  pick = { number: ++pickNumber, latlng, selected: 0, wiki: {}, sights: list, sight: spot,
+    result: { items: [item], areas: [], place: null, local: false, pack: null, notes: [] } };
+  follow = false;
+  updateLocateButton();
+  $("#sheet").classList.remove("tall");
+  openSheet("pick");
+  renderPick();
+  const body = $("#sheet-body");
+  const row = body.querySelector(".sight.selected");
+  if (row) body.scrollTop += row.getBoundingClientRect().top - body.getBoundingClientRect().top - 6;
+  centerOn(latlng, Math.max(map.getZoom(), 16));
+}
+
+/* ================= otazka pre AI ================= */
+const AI_TOPICS = [
+  ["all", "Všetko naraz", "star"],
+  ["sights", "Zaujímavosti", "pin"],
+  ["danger", "Nebezpečenstvá", "warning"],
+  ["drone", "Prelet dronom", "drone"],
+];
+const AI_QUESTIONS = {
+  sights: "Nájdi zaujímavosti v okolí do 5 km: múzeá, pamiatky, kostoly, cintoríny, cyklotrasy, kempy, "
+    + "reštaurácie, prírodu, vodu a ryby. Pri každej uveď vzdialenosť, smer a prečo tam ísť.",
+  danger: "Zisti, aké nebezpečenstvá a obmedzenia sú na tomto mieste a v okolí: terén, voda (prúdy, náhle "
+    + "stúpnutie hladiny pod priehradami a elektrárňami, povodne), počasie a aktuálne výstrahy, zvieratá "
+    + "a kliešte, elektrické vedenia, cesty, zákazy vstupu, rybárske a ochranárske obmedzenia, mobilný "
+    + "signál a najbližšiu pomoc.",
+  drone: "Zisti, či a za akých podmienok tu môžem lietať s dronom: zemepisné zóny UAS, letiská a heliporty "
+    + "v okolí (CTR, ATZ), zakázané a obmedzené priestory, národné parky a chránené územia, pravidlá nad "
+    + "obývaným územím, najväčšiu výšku, odstup od ľudí a budov, potrebné povolenia a kto ich vydáva, "
+    + "dočasné obmedzenia (NOTAM), vedenia a iné prekážky, vietor a vhodné miesto na štart. Ak potrebuješ "
+    + "hmotnosť alebo triedu môjho drona či údaje o registrácii, opýtaj sa ma. Kým to neoveríš z oficiálneho "
+    + "zdroja, netvrď, že sa tam smie lietať.",
+};
+// uradne stranky a jedna komunitna mapa; AI ich nenahradza
+const DRONE_LINKS = [
+  ["Slovensko: Dopravný úrad, zóny pre drony", "https://letectvo.nsat.sk/zemepisne-oblasti-uas/"],
+  ["Slovensko: LPS SR, letecká mapa", "https://gis.lps.sk/"],
+  ["Slovensko: komunitná mapa zón (neoficiálna)", "https://mapy.milujemedrony.sk/"],
+  ["Slovinsko: úrad civilného letectva (po anglicky)", "https://www.caa.si/en/geographical-restrictions-for-uas.html"],
+];
+const aiGroup = L.layerGroup().addTo(map);
+let ai = null;                    // otvorene okno AI: {places, selected, view}
+
+const listNames = (list) => !list || list.loading ? []
+  : list.items.filter((i) => i.name).slice(0, 25).map((i) => `${i.name} (${i.label})`);
+
+/* Miesta, na ktore sa prave da opytat: podla otvorenej karty, inak moja poloha a stred mapy. */
+function aiPlaces() {
+  if (mode === "pick" && pick) {
+    const { sight, sights, result } = pick;
+    if (sight) {
+      return [{ label: "Vybraná zaujímavosť", lat: sight.lat, lon: sight.lon, town: sights.town,
+        object: `${sight.label}${sight.name ? ` „${sight.name}“` : " bez názvu v mape"}`, names: [] }];
+    }
+    const item = result && (result.items[pick.selected] || result.items[0]);
+    return [{ label: "Ťuknuté miesto", lat: pick.latlng.lat, lon: pick.latlng.lng,
+      town: result ? townName(result.place, result.areas) : "",
+      object: item && item.name ? `${item.type} „${item.name}“` : "", names: listNames(sights) }];
+  }
+  const places = [];
+  if (me) {
+    const spot = here && Lookup.distance(here.lat, here.lon, me.lat, me.lon) < 300 ? here.spot : null;
+    places.push({ label: "Moja poloha", lat: me.lat, lon: me.lon,
+      town: spot ? townName(spot.place, spot.areas) : "", object: "",
+      names: mode === "here" ? listNames(hereSights) : [] });
+  }
+  if (mode !== "here" || !places.length) {
+    const centre = map.getCenter().wrap();
+    places.push({ label: "Stred mapy", lat: centre.lat, lon: centre.lng, town: "", object: "", names: [] });
+  }
+  return places;
+}
+
+function renderAi() {
+  const place = ai.places[ai.selected];
+  const drone = ai.view === "drone";
+  $("#ai").classList.toggle("form", drone);       // formular je hore, aby ho nezakryla klavesnica
+  $("#ai-kicker").textContent = drone ? "Prelet dronom" : "Opýtať sa AI";
+  $("#ai-title").textContent = place.town ? `${place.label} · ${place.town}` : place.label;
+  if (drone) {
+    $("#ai-body").innerHTML = droneFormHtml(place);
+    return;
+  }
+  let body = "";
+  if (ai.places.length > 1) {
+    body += '<div class="actions">' + ai.places.map((p, i) =>
+      `<button class="button${i === ai.selected ? " chosen" : ""}" data-act="ai-place" data-index="${i}">`
+      + `${esc(p.label)}</button>`).join("") + "</div>";
+  }
+  body += coordsRow(place.lat, place.lon);
+  body += '<div class="ai-topics">' + AI_TOPICS.map(([topic, label, iconName]) =>
+    `<button class="button${topic === "all" ? " primary" : ""}" `
+    + `data-act="${topic === "drone" ? "ai-drone" : "ai-ask"}" data-topic="${topic}">`
+    + `${icon(iconName)}${esc(label)}</button>`).join("") + "</div>";
+  body += '<div class="note">Otvorí sa zdieľacia ponuka s pripravenou otázkou. Vyber AI appku. Ak tam nie je, '
+    + "zvoľ Kopírovať a otázku do nej vlož. Potrebuje signál. AI sa môže mýliť. Odpoveď AI nie je povolenie "
+    + "na let; Prelet dronom otvorí výpočet rádia a mapy zón.</div>";
+  $("#ai-body").innerHTML = body;
+}
+
+/* Bez otvorenej karty oznaci vybrany stred mapy a posunie ho nad okno. */
+function showAiPoint() {
+  aiGroup.clearLayers();
+  const place = ai.places[ai.selected];
+  if (mode || place.label !== "Stred mapy") return;
+  const latlng = [place.lat, place.lon];
+  L.circleMarker(latlng, { radius: 9, color: "#fff", weight: 2.5, fillColor: "#7c5cd6", fillOpacity: 1,
+    interactive: false }).addTo(aiGroup);
+  const panel = $("#ai");
+  if (panel.offsetWidth < map.getSize().x * 0.8) return;       // na sirku je okno vlavo
+  const free = map.getSize().y - panel.offsetHeight;
+  const at = map.latLngToContainerPoint(latlng);
+  if (at.y > free - 20) {
+    follow = false;
+    updateLocateButton();
+    map.panBy([0, at.y - Math.max(free / 2, 90)]);
+  }
+}
+
+function openAi() {
+  clearTimeout(clickTimer);
+  const places = aiPlaces();
+  ai = { places, selected: mode || (me && follow) ? 0 : places.length - 1 };
+  $("#ai").hidden = false;
+  renderAi();
+  $("#ai-body").scrollTop = 0;
+  showAiPoint();
+}
+
+function closeAi() {
+  ai = null;
+  aiGroup.clearLayers();
+  $("#ai").hidden = true;
+}
+
+/* Otazka sa posle cez Zdielat do appky, ktoru si vyberies, inak sa skopiruje. */
+function askAi(topic) {
+  if (!ai) return;
+  const place = ai.places[ai.selected];
+  const topics = topic === "all" ? ["sights", "danger", "drone"] : [topic];
+  let text = `Dnes je ${new Date().toLocaleDateString("sk-SK")}. Miesto: GPS ${place.lat.toFixed(6)}, `
+    + `${place.lon.toFixed(6)}${place.town ? `, pri obci ${place.town}` : ""}`
+    + `${place.object ? `, objekt: ${place.object}` : ""}.\n\n`;
+  text += topics.map((t, i) => `${topics.length > 1 ? `${i + 1}. ` : ""}${AI_QUESTIONS[t]}`).join("\n\n");
+  if (topics.includes("drone")) text += flightText(place);
+  if (topics.includes("sights") && place.names.length) {
+    text += `\n\nMapa v okolí uvádza: ${place.names.join(", ")}. Doplň, čo o nich vieš, aj čo chýba.`;
+  }
+  text += "\n\nVyhľadaj aktuálne informácie na webe, odpovedaj po slovensky, pri informáciách uveď zdroj "
+    + "s odkazom a dátumom a ak niečo nevieš overiť, jasne to napíš.";
+  const copy = () => {
+    if (!navigator.clipboard) return toast("Kopírovanie sa nepodarilo");
+    return navigator.clipboard.writeText(text).then(
+      () => toast("Otázka je skopírovaná, vlož ju do AI appky"), () => toast("Kopírovanie sa nepodarilo"));
+  };
+  if (navigator.share) {
+    navigator.share({ text }).catch((error) => { if (error.name !== "AbortError") copy(); });
+  } else copy();
+}
+
+/* ================= dron: akcny radius ================= */
+const DRONE_FIELDS = [
+  ["minutes", "Výdrž batérie (min)", 1, 120],
+  ["speed", "Rýchlosť (km/h)", 5, 150],
+  ["wind", "Protivietor (km/h)", 0, 100],
+  ["reserve", "Rezerva batérie (%)", 0, 60],
+];
+// mine = vlastne vydrze a rychlosti, zvlast pre kazdy dron, bateriu a profil
+const droneForm = { model: "m3p", battery: "", profile: "", minutes: "", speed: "", wind: "0", reserve: "25",
+  mine: {}, ...recall("drone") };
+const droneGroup = L.layerGroup().addTo(map);
+let flight = null;                // vyznaceny radius: {lat, lon, model, radius, minutes, speed, wind, reserve}
+
+const decimal = (value) => String(Math.round(value * 10) / 10).replace(".", ",");
+
+const droneBattery = (model, id) => {
+  const list = (DRONES[model] && DRONES[model].batteries) || [];
+  return list.find((b) => b.id === id) || list[0] || null;
+};
+
+/* Profily letu: rychlost a vydrz, ktore patria k sebe. */
+function droneProfiles(model, battery) {
+  const drone = DRONES[model];
+  if (!drone || !battery) return [];
+  const list = [];
+  if (drone.own) list.push({ id: "own", name: "S rezervou", speed: drone.own, minutes: battery.minutes });
+  list.push({ id: "time", name: battery.guess ? "Výdrž, rýchlosť odhad" : "Najdlhšia výdrž",
+    speed: battery.speed, minutes: battery.minutes });
+  if (battery.km && battery.kmSpeed) {
+    list.push({ id: "range", name: "Najdlhší dolet", speed: battery.kmSpeed,
+      minutes: Math.floor(battery.km / battery.kmSpeed * 600) / 10 });     // cas = dolet / rychlost
+  }
+  if (drone.prefer) list.sort((a, b) => Number(b.id === drone.prefer) - Number(a.id === drone.prefer));
+  return list;
+}
+
+const droneKey = () => droneBattery(droneForm.model, droneForm.battery)
+  ? `${droneForm.model}|${droneForm.battery}|${droneForm.profile}` : "other";
+
+/* Po vybere dronu, baterie alebo profilu doplni vydrz a rychlost: vlastne hodnoty, inak od vyrobcu. */
+function droneChoose() {
+  if (!DRONES[droneForm.model]) droneForm.model = "other";
+  const battery = droneBattery(droneForm.model, droneForm.battery);
+  let preset = { minutes: "", speed: "35" };                        // iny dron: cisla zadava clovek
+  droneForm.battery = battery ? battery.id : "";
+  if (battery) {
+    const profiles = droneProfiles(droneForm.model, battery);
+    const profile = profiles.find((p) => p.id === droneForm.profile) || profiles[0];
+    droneForm.profile = profile.id;
+    preset = { minutes: decimal(profile.minutes), speed: decimal(profile.speed) };
+  } else droneForm.profile = "";
+  Object.assign(droneForm, preset, droneForm.mine[droneKey()]);
+}
+
+/* Prve spustenie: hodnoty zadane vo verzii 1.9 ostanu ako vlastne. */
+(() => {
+  const old = !droneForm.profile && (droneForm.minutes || droneForm.speed)
+    ? { minutes: droneForm.minutes, speed: droneForm.speed } : null;
+  droneChoose();
+  if (!old) return;
+  const key = droneKey();
+  const kept = { ...droneForm.mine[key] };
+  for (const field of ["minutes", "speed"]) {
+    if (old[field] && old[field] !== droneForm[field]) kept[field] = old[field];
+  }
+  if (Object.keys(kept).length) droneForm.mine[key] = kept;
+  droneChoose();
+  remember("drone", droneForm);
+})();
+
+/* Cisla z formulara, alebo text chyby. */
+function droneValues() {
+  const values = { model: DRONES[droneForm.model] ? droneForm.model : "other",
+    battery: droneForm.battery, profile: droneForm.profile };
+  for (const [key, label, low, high] of DRONE_FIELDS) {
+    const text = String(droneForm[key]).trim().replace(",", ".");
+    const number = Number(text);
+    if (!text || !(number >= low && number <= high)) {
+      return { error: key === "minutes" && !text ? "Zadaj výdrž batérie v minútach."
+        : `${label}: zadaj číslo od ${low} do ${high}.` };
+    }
+    values[key] = number;
+  }
+  return { values };
+}
+
+/* Najvacsia vzdialenost, z ktorej sa dron vrati. Cesta proti vetru a spat po vetre:
+   cas = r/(v-w) + r/(v+w), teda r = cas * (v*v - w*w) / (2*v). Pri bocnom vetre je rezerva vacsia. */
+function droneRange({ minutes, speed, wind, reserve }) {
+  const usable = minutes * (1 - reserve / 100);                  // min vo vzduchu bez rezervy
+  if (wind >= speed) return { usable, radius: 0, upwind: 0, downwind: 0 };
+  const radius = usable / 60 * (speed * speed - wind * wind) / (2 * speed) * 1000;     // m
+  const time = (kmh) => radius / 1000 / kmh * 60;
+  return { usable, radius, upwind: time(speed - wind), downwind: time(speed + wind) };
+}
+
+/* Priblizna vydrz pri vyssej rychlosti: medzi bodom vydrze a bodom doletu od vyrobcu. */
+function droneMinutesAt({ minutes, speed: slow, km, kmSpeed, guess }, speed) {
+  if (guess || !km || !kmSpeed || speed <= slow * 1.15) return 0;
+  const fast = km / kmSpeed * 60;
+  if (speed >= kmSpeed) return fast;
+  return minutes + (fast - minutes) * (speed - slow) / (kmSpeed - slow);
+}
+
+function droneWarnings({ model, battery: id, minutes, speed, wind, reserve }) {
+  const drone = DRONES[model];
+  const battery = droneBattery(model, id);
+  const list = [];
+  if (drone.maxWind && wind > drone.maxWind) {
+    list.push(`Vietor je silnejší, než výrobca povoľuje (${drone.maxWind} km/h).`);
+  }
+  if (!reserve) list.push("Bez rezervy batérie nezostane nič na vzlet, pristátie ani nečakaný vietor.");
+  if (!battery) return list;
+  if (!drone.maxWind) list.push("Odolnosť tohto dronu proti vetru nemám overenú.");
+  if (drone.vmax && speed > drone.vmax) list.push(`Dron podľa DJI letí najviac ${drone.vmax} km/h.`);
+  if (minutes > battery.minutes) {
+    list.push(`Výrobca udáva pre túto batériu najviac ${battery.minutes} min aj v ideálnych podmienkach.`);
+  }
+  const expected = droneMinutesAt(battery, speed);
+  if (expected && minutes > expected + 0.5) {
+    list.push(`Pri ${decimal(speed)} km/h vychádza z údajov DJI najviac asi ${Math.floor(expected)} min. `
+      + "Skráť výdrž.");
+  } else if (!expected && !battery.guess && speed > battery.speed * 1.15) {
+    list.push(`Údaj DJI o výdrži platí pri ${decimal(battery.speed)} km/h. Pri rýchlejšom lete batéria `
+      + "vydrží kratšie.");
+  }
+  if (battery.region) list.push(battery.region);
+  if (battery.heavy) list.push("S batériou Plus váži dron viac ako 249 g a platia iné pravidlá.");
+  return list;
+}
+
+/* Co vychadza z udajov vyrobcu pre kazdy profil pri zadanom vetre a rezerve. */
+function droneCompare() {
+  const profiles = droneProfiles(droneForm.model, droneBattery(droneForm.model, droneForm.battery));
+  const [wind, reserve] = [droneForm.wind, droneForm.reserve]
+    .map((text) => (String(text).trim() ? Number(String(text).trim().replace(",", ".")) : NaN));
+  if (!profiles.length || !(wind >= 0 && wind <= 100 && reserve >= 0 && reserve <= 60)) return "";
+  return '<div class="note">Z údajov DJI pri tomto vetre a rezerve:</div><div class="drone-specs">'
+    + profiles.map((p) => {
+      const { radius } = droneRange({ minutes: p.minutes, speed: p.speed, wind, reserve });
+      return `<span>${esc(p.name)}: ${decimal(p.speed)} km/h, ${decimal(p.minutes)} min</span>`
+        + `<b>${radius ? esc(Lookup.formatDistance(radius)) : "nevráti sa"}</b>`;
+    }).join("") + "</div>";
+}
+
+function droneResult() {
+  const reset = droneForm.mine[droneKey()] && droneKey() !== "other"
+    ? '<div class="actions"><button class="button" data-act="drone-reset">Vrátiť údaje DJI</button></div>' : "";
+  const { values, error } = droneValues();
+  if (error) return `<div class="note">${esc(error)}</div>${reset}${droneCompare()}`;
+  const range = droneRange(values);
+  let box = '<div class="drone-result stop"><b>Neštartuj</b><span>Vietor je rovnaký alebo silnejší ako zadaná '
+    + "rýchlosť, dron by sa nemusel vrátiť.</span></div>";
+  if (range.radius) {
+    const turn = values.wind
+      ? `Ak letíš najprv proti vetru, otoč sa najneskôr po <b>${decimal(range.upwind)} min</b>. `
+        + `Ak najprv po vetre, už po <b>${decimal(range.downwind)} min</b>.`
+      : `Otoč sa najneskôr po <b>${decimal(range.upwind)} min</b>.`;
+    box = `<div class="drone-result"><b>Polomer ${esc(Lookup.formatDistance(range.radius))}</b>`
+      + `<span>od štartu, aj s návratom. Let ${decimal(range.usable)} min z ${decimal(values.minutes)}.</span>`
+      + `<span>${turn}</span></div>`;
+  }
+  return box + droneWarnings(values).map((text) => `<div class="note warning">${esc(text)}</div>`).join("")
+    + reset + droneCompare();
+}
+
+/* Karta parametrov vybraneho dronu. */
+function droneSpecs() {
+  const drone = DRONES[droneForm.model];
+  const battery = droneBattery(droneForm.model, droneForm.battery);
+  if (!battery) return "";
+  const at = (speed) => (speed ? ` pri ${decimal(speed)} km/h` : "");
+  const rows = [
+    ["Hmotnosť", battery.weight || (battery.heavy ? "viac ako 249 g" : drone.weight)],
+    ["Max. výdrž", `${battery.minutes} min${battery.guess ? "" : at(battery.speed)}`],
+    ["Dolet jedným smerom", battery.km ? `${decimal(battery.km)} km${at(battery.kmSpeed)}` : ""],
+    ["Max. rýchlosť", drone.vmax ? `${drone.vmax} km/h` : ""],
+    ["Odolnosť proti vetru", drone.maxWind ? `${drone.maxWind} km/h` : ""],
+  ];
+  return `<h3>Parametre: ${esc(drone.name)}</h3><div class="drone-specs">`
+    + rows.map(([label, value]) => `<span>${label}</span><b>${esc(value || "neoverené")}</b>`).join("")
+    + "</div>"
+    + (drone.note ? `<div class="note">${esc(drone.note)}</div>` : "")
+    + `<div class="actions">${link(drone.url, "external", "Zdroj údajov: DJI (po anglicky)")}</div>`;
+}
+
+function droneSelect(field, label, options) {
+  return `<label class="wide">${label}<select data-drone="${field}">${options}</select></label>`;
+}
+
+const droneOption = (value, chosen, text) =>
+  `<option value="${value}"${value === chosen ? " selected" : ""}>${esc(text)}</option>`;
+
+function droneFormHtml(place) {
+  const groups = [...new Set(Object.values(DRONES).map((d) => d.group))];
+  const models = groups.map((group) => `<optgroup label="${esc(group)}">` + Object.entries(DRONES)
+    .filter(([, d]) => d.group === group)
+    .map(([key, d]) => droneOption(key, droneForm.model, d.name)).join("") + "</optgroup>").join("");
+  const battery = droneBattery(droneForm.model, droneForm.battery);
+  let selects = droneSelect("model", "Dron", models);
+  if (battery) {
+    const { batteries } = DRONES[droneForm.model];
+    if (batteries.length > 1) {
+      selects += droneSelect("battery", "Batéria", batteries.map((b) =>
+        droneOption(b.id, battery.id, `${b.name}, do ${b.minutes} min`)).join(""));
+    }
+    const profiles = droneProfiles(droneForm.model, battery);
+    if (profiles.length > 1) {
+      selects += droneSelect("profile", "Spôsob letu", profiles.map((p) =>
+        droneOption(p.id, droneForm.profile, `${p.name}: ${decimal(p.speed)} km/h, ${decimal(p.minutes)} min`))
+        .join(""));
+    }
+  }
+  const fields = DRONE_FIELDS.map(([key, label]) => `<label>${esc(label)}<input id="drone-${key}" `
+    + `data-drone="${key}" type="text" inputmode="decimal" autocomplete="off" value="${esc(droneForm[key])}">`
+    + "</label>").join("");
+  const hint = !battery ? "Pri inom drone zadaj výdrž a rýchlosť sám."
+    : "Výdrž je predvyplnená z laboratórneho údaja DJI (bez vetra, do vybitia). Prepíš ju na to, čo tvoja "
+      + `batéria naozaj vydrží, appka si to zapamätá.${battery.guess && droneForm.profile === "time"
+        ? " Rýchlosť je môj opatrný odhad, over si ju." : ""}`;
+  return coordsRow(place.lat, place.lon)
+    + `<div class="drone-fields">${selects}${fields}</div>`
+    + `<div class="note">${esc(hint)}</div>`
+    + `<div id="drone-result">${droneResult()}</div>`
+    + '<div class="ai-topics"><button class="button primary" data-act="drone-draw">'
+    + `${icon("target")}Vyznačiť na mape</button><button class="button" data-act="ai-ask" data-topic="drone">`
+    + "<b>AI</b>Opýtať sa na prelet</button></div>"
+    + '<div class="note warning">Kruh ukazuje iba výdrž batérie, nie kam smieš letieť. V otvorenej kategórii '
+    + "musíš drona stále vidieť a letieť najviac 120 m nad zemou.</div>"
+    + '<div class="note">Ak zadaná rýchlosť už protivietor zahŕňa, nechaj vietor 0. Vietor v m/s vynásob 3,6. '
+    + "Appka neráta chlad, stúpanie, nárazy vetra, terén ani dosah signálu.</div>"
+    + droneSpecs()
+    + "<h3>Pred štartom over zóny</h3>"
+    + DRONE_LINKS.map(([label, url]) => `<div class="actions">${link(url, "external", label)}</div>`).join("")
+    + `<div class="actions"><button class="button" data-act="ai-back">Späť na témy</button></div>`;
+}
+
+/* Prekresli formular a necha ho odrolovany na tom istom mieste. */
+function droneRedraw() {
+  const body = $("#ai-body");
+  const top = body.scrollTop;
+  renderAi();
+  body.scrollTop = top;
+}
+
+function droneInput(field, type) {
+  const key = field.dataset.drone;
+  const select = field.tagName === "SELECT";
+  if (type !== (select ? "change" : "input")) return;
+  if (select) {
+    droneForm[key] = field.value;
+    if (key === "model") Object.assign(droneForm, { battery: "", profile: "" });
+    droneChoose();
+    remember("drone", droneForm);
+    droneRedraw();
+    return;
+  }
+  droneForm[key] = field.value;
+  if (key === "minutes" || key === "speed") {
+    const mine = { ...droneForm.mine[droneKey()] };
+    if (field.value.trim()) mine[key] = field.value;
+    else delete mine[key];
+    if (Object.keys(mine).length) droneForm.mine[droneKey()] = mine;
+    else delete droneForm.mine[droneKey()];
+  }
+  remember("drone", droneForm);
+  const box = $("#drone-result");
+  if (box) box.innerHTML = droneResult();
+}
+
+function droneReset() {
+  delete droneForm.mine[droneKey()];
+  droneChoose();
+  remember("drone", droneForm);
+  droneRedraw();
+}
+
+/* Kruh akcneho radiusu a listok s udajmi. */
+function drawFlight() {
+  droneGroup.clearLayers();
+  const chip = $("#drone-chip");
+  chip.hidden = !flight;
+  if (!flight) return;
+  const home = [flight.lat, flight.lon];
+  const size = Lookup.formatDistance(flight.radius);
+  L.circle(home, { radius: flight.radius, color: "#f5b342", weight: 2.5, dashArray: "8 8",
+    fillColor: "#f5b342", fillOpacity: .07, interactive: false }).addTo(droneGroup);
+  L.circleMarker(home, { radius: 6, color: "#04131c", weight: 2, fillColor: "#f5b342", fillOpacity: 1,
+    interactive: false }).addTo(droneGroup);
+  marker([flight.lat + flight.radius / 110540, flight.lon],
+    `<div class="map-label drone-label">dron ${esc(size)}</div>`, [0, 0], [0, 0]).addTo(droneGroup);
+  chip.innerHTML = `${icon("drone")}<div><b>Akčný rádius ${esc(size)}</b><small>${decimal(flight.minutes)} min · `
+    + `${decimal(flight.speed)} km/h · vietor ${decimal(flight.wind)} · rezerva ${decimal(flight.reserve)} %</small></div>`
+    + '<button class="button" data-act="drone-edit">Upraviť</button>'
+    + `<button class="icon-button" data-act="drone-clear" aria-label="Zrušiť rádius">${icon("close")}</button>`;
+}
+
+function markFlight() {
+  if (!ai) return;
+  const { values, error } = droneValues();
+  if (error) {
+    toast(error);
+    return;
+  }
+  const { radius } = droneRange(values);
+  if (!radius) {
+    toast("Pri takom vetre sa dron nemusí vrátiť, rádius nevyznačím.");
+    return;
+  }
+  const place = ai.places[ai.selected];
+  flight = { ...values, lat: place.lat, lon: place.lon, radius };
+  remember("flight", flight);
+  closeSheet();                   // zavrie kartu aj okno AI, nech je vidiet cely kruh
+  follow = false;
+  updateLocateButton();
+  drawFlight();
+  map.fitBounds(L.latLng(flight.lat, flight.lon).toBounds(radius * 2),
+    { paddingTopLeft: [20, 170], paddingBottomRight: [20, 90] });
+}
+
+function editFlight() {
+  if (!flight) return;
+  Object.assign(droneForm, { model: flight.model, battery: flight.battery || "", profile: flight.profile || "" });
+  droneChoose();                                // doplni platnu bateriu a profil aj pre radius z verzie 1.9
+  Object.assign(droneForm, { minutes: decimal(flight.minutes), speed: decimal(flight.speed),
+    wind: decimal(flight.wind), reserve: decimal(flight.reserve) });
+  ai = { places: [{ label: "Miesto štartu", lat: flight.lat, lon: flight.lon, town: "", object: "", names: [] }],
+    selected: 0, view: "drone" };
+  aiGroup.clearLayers();
+  $("#ai").hidden = false;
+  renderAi();
+  $("#ai-body").scrollTop = 0;
+}
+
+/* Veta o planovanom lete do otazky pre AI. */
+function flightText(place) {
+  const form = ai.view === "drone" ? droneValues().values : null;
+  const marked = flight && Lookup.distance(flight.lat, flight.lon, place.lat, place.lon) < 30 ? flight : null;
+  const values = form || marked;
+  if (!values) return "";
+  const { radius } = droneRange(values);
+  const battery = droneBattery(values.model, values.battery);
+  const pack = battery && battery.id === "plus" ? " s batériou Plus" : "";
+  return `\n\nDron: ${DRONES[values.model].name}${pack}. Výdrž batérie ${decimal(values.minutes)} min, rezerva `
+    + `${decimal(values.reserve)} %, rýchlosť ${decimal(values.speed)} km/h, vietor ${decimal(values.wind)} km/h. `
+    + (radius ? `Z výdrže batérie vychádza polomer ${Lookup.formatDistance(radius)} od štartu; over zóny a `
+      + "prekážky v celom tomto okruhu a aj aktuálny vietor."
+      : "Pri takom vetre by sa dron nemusel vrátiť; over aktuálny vietor.");
 }
 
 /* ================= karta po tuknuti ================= */
@@ -335,8 +1011,13 @@ function wikiBlock(item) {
     + `<p>${esc(wiki.text || wiki.description)}</p>${language}${more}</div>`;
 }
 
+const detailRows = (details) => details.map((row) =>
+  `<span>${esc(row.label)}</span>` + (row.url
+    ? `<a href="${esc(row.url)}" target="_blank" rel="noopener">${esc(row.value)}</a>`
+    : `<b>${esc(row.value)}</b>`)).join("");
+
 function renderPick() {
-  const { latlng, result } = pick;
+  const { latlng, result, sight } = pick;      // sight: karta otvorena zo zoznamu zaujimavosti
   const items = result ? result.items : [];
   const areas = result ? result.areas : [];
   const place = result ? result.place : null;
@@ -353,7 +1034,11 @@ function renderPick() {
   let body = "";
   if (item && item.others) body += `<div class="note">Iné názvy: ${esc(item.others)}</div>`;
   let chips = "";
-  if (item) {
+  if (sight) {
+    if (pick.sights.fromTap) {
+      chips += `<span class="chip">${arrow(sight.direction)}${esc(sight.distance_text)} od ťuknutia</span>`;
+    }
+  } else if (item) {
     chips += `<span class="chip">${icon("pin")}${item.inside ? "ťukol si priamo naň"
       : `${esc(item.distance_text)} od ťuknutia`}</span>`;
   }
@@ -368,6 +1053,8 @@ function renderPick() {
   if (!result) {
     body += skeletons;
   } else {
+    body += sightsBlock(pick.sights, townName(place, areas));
+    if (sight && !(pick.sights.open && pick.sights.groups.has(sight.group))) body += sightInfo(pick.sights);
     body += result.notes.map((note) => `<div class="note">${esc(note)}</div>`).join("");
     if (result.local && !item) body += '<div class="note">Presne tu nie je nič zakreslené.</div>';
     if (result.failed || result.partial) {
@@ -379,22 +1066,21 @@ function renderPick() {
     body += '<h3>Leží v</h3><div class="rows">'
       + areas.map((a) => `<span>${esc(a.type)}</span><b>${esc(a.name)}</b>`).join("") + "</div>";
   }
-  if (item && item.details.length) {
-    body += '<h3>Čo sa o ňom vie</h3><div class="rows">' + item.details.map((row) =>
-      `<span>${esc(row.label)}</span>` + (row.url
-        ? `<a href="${esc(row.url)}" target="_blank" rel="noopener">${esc(row.value)}</a>`
-        : `<b>${esc(row.value)}</b>`)).join("") + "</div>";
-  }
-  if (item) body += wikiBlock(item);
+  if (!sight) {              // pri polozke zo zoznamu su tieto udaje priamo pod nou
+    if (item && item.details.length) {
+      body += `<h3>Čo sa o ňom vie</h3><div class="rows">${detailRows(item.details)}</div>`;
+    }
+    if (item) body += wikiBlock(item);
 
-  body += '<div class="actions">';
-  if (item && item.osm) body += link(item.osm, "external", "OpenStreetMap");
-  if (item && item.name) {
-    const near = place ? place.name : areas.length ? areas[0].name : "";
-    const words = [item.name, near === item.name ? "" : near].join(" ").trim();
-    body += link(`https://www.google.com/search?q=${encodeURIComponent(words)}`, "search", "Hľadať na webe");
+    body += '<div class="actions">';
+    if (item && item.osm) body += link(item.osm, "external", "OpenStreetMap");
+    if (item && item.name) {
+      const near = place ? place.name : areas.length ? areas[0].name : "";
+      const words = [item.name, near === item.name ? "" : near].join(" ").trim();
+      body += link(`https://www.google.com/search?q=${encodeURIComponent(words)}`, "search", "Hľadať na webe");
+    }
+    body += mapLinks(latlng.lat, latlng.lng) + "</div>";
   }
-  body += mapLinks(latlng.lat, latlng.lng) + "</div>";
 
   if (items.length > 1) {
     body += "<h3>Ďalšie objekty tu</h3>" + items.map((other, index) => other === item ? "" :
@@ -404,7 +1090,9 @@ function renderPick() {
       + `<span class="place-distance">${esc(other.inside ? "tu" : other.distance_text)}</span></button>`).join("");
   }
 
-  fillSheet(item ? item.icon : "search", type, title, whereText(place, areas), body,
+  const where = sight ? (pick.sights.town ? `v okolí: ${pick.sights.town}` : "")
+    : whereText(place, areas);
+  fillSheet(item ? item.icon : "search", type, title, where, body,
     (result && result.local ? "Hľadané v telefóne · " : "") + FOOT + " · Wikipédia (CC BY-SA)",
     `pick:${pick.number}:${pick.selected}`);
 
@@ -553,6 +1241,7 @@ function renderHere() {
     + `<div class="stat"><span>${icon("target")}Presnosť</span><b>±${Math.round(me.accuracy)} m</b></div>`
     + `<div class="stat"><span>${icon("mountain")}Nadm. výška (GPS)</span><b>`
     + `${typeof me.altitude === "number" ? `${Math.round(me.altitude)} m` : "—"}</b></div></div>`;
+  body += sightsBlock(hereSights, spot ? townName(spot.place, spot.areas) : "");
   if (!here) {
     body += skeletons;
   } else if (!here.pack) {
@@ -636,6 +1325,10 @@ $("#pack-file").addEventListener("change", async (event) => {
 /* ================= ovladanie ================= */
 map.on("click", (event) => {
   clearTimeout(clickTimer);       // pri dvojitom tuknuti (priblizenie) sa nic nehlada
+  if (ai) {                       // tuknutie do mapy iba zavrie okno AI
+    closeAi();
+    return;
+  }
   clickTimer = setTimeout(() => {
     if (map.getZoom() < 14) {
       toast("Priblíž mapu, aby bolo jasné, na čo ťukáš.");
@@ -665,6 +1358,37 @@ document.body.addEventListener("click", async (event) => {
   if (!button) return;
   const action = button.dataset.act;
   if (action === "close") closeSheet();
+  if (action === "sights") toggleSights();
+  if (action === "sights-retry") reloadSights();
+  if (action === "sight") showSight(button.dataset.id);
+  if (action === "ai") openAi();
+  if (action === "ai-ask") askAi(button.dataset.topic);
+  if ((action === "ai-drone" || action === "ai-back") && ai) {
+    ai.view = action === "ai-drone" ? "drone" : "";
+    renderAi();
+    $("#ai-body").scrollTop = 0;
+  }
+  if (action === "drone-draw") markFlight();
+  if (action === "drone-reset" && ai) droneReset();
+  if (action === "drone-edit") editFlight();
+  if (action === "drone-clear") {
+    flight = null;
+    remember("flight", null);
+    drawFlight();
+  }
+  if (action === "ai-place" && ai) {
+    ai.selected = Number(button.dataset.index);
+    renderAi();
+    showAiPoint();
+  }
+  if (action === "sight-group") {
+    const list = currentSights();
+    if (list) {
+      const { group } = button.dataset;
+      if (!list.groups.delete(group)) list.groups.add(group);
+      sightsChanged(list);
+    }
+  }
   if (action === "copy") copyText(button.dataset.text);
   if (action === "retry" && pick) startPick(pick.latlng);
   if (action === "select" && pick) {
@@ -709,6 +1433,11 @@ document.body.addEventListener("click", async (event) => {
 
 $("#sheet-handle").addEventListener("click", () => $("#sheet").classList.toggle("tall"));
 $("#packs-button").addEventListener("click", openPacks);
+$("#ai-button").addEventListener("click", openAi);
+$("#ai-close").addEventListener("click", closeAi);
+["input", "change"].forEach((type) => $("#ai-body").addEventListener(type, (event) => {
+  if (event.target.dataset.drone) droneInput(event.target, event.type);
+}));
 $("#packs-close").addEventListener("click", () => { $("#packs").hidden = true; });
 $("#layers").addEventListener("click", (event) => {
   const name = event.target.dataset.layer;
@@ -768,6 +1497,11 @@ async function start() {
   showLayer(recall("layer") || "pack");
   if (!lastView && Store.list().length) map.setView(Store.list()[0].center, 14);
   if (!Store.list().length) openPacks();
+  const saved = recall("flight");                // radius ostane aj po prepnuti do inej appky
+  if (saved && saved.radius > 0 && DRONES[saved.model]) {
+    flight = saved;
+    drawFlight();
+  }
   startGps();
 
   const iphone = /iPhone|iPad|iPod/.test(navigator.userAgent);
