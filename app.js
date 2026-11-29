@@ -420,10 +420,9 @@ function showSight(id) {
 
 /* ================= otazka pre AI ================= */
 const AI_TOPICS = [
-  ["all", "Všetko naraz", "star"],
   ["sights", "Zaujímavosti", "pin"],
   ["danger", "Nebezpečenstvá", "warning"],
-  ["drone", "Prelet dronom", "drone"],
+  ["all", "Oboje", "star"],
 ];
 const AI_QUESTIONS = {
   sights: "Nájdi zaujímavosti v okolí do 5 km: múzeá, pamiatky, kostoly, cintoríny, cyklotrasy, kempy, "
@@ -431,18 +430,13 @@ const AI_QUESTIONS = {
   danger: "Zisti, aké nebezpečenstvá a obmedzenia sú na tomto mieste a v okolí: terén, voda (prúdy, náhle "
     + "stúpnutie hladiny pod priehradami a elektrárňami, povodne), počasie a aktuálne výstrahy, zvieratá "
     + "a kliešte, elektrické vedenia, cesty, zákazy vstupu, rybárske a ochranárske obmedzenia, mobilný "
-    + "signál a najbližšiu pomoc.",
-  drone: "Zisti, či a za akých podmienok tu môžem lietať s dronom: zemepisné zóny UAS, letiská a heliporty "
-    + "v okolí (CTR, ATZ), zakázané a obmedzené priestory, národné parky a chránené územia, pravidlá nad "
-    + "obývaným územím, najväčšiu výšku, odstup od ľudí a budov, potrebné povolenia a kto ich vydáva, "
-    + "dočasné obmedzenia (NOTAM), vedenia a iné prekážky, vietor a vhodné miesto na štart. Ak potrebuješ "
-    + "hmotnosť alebo triedu môjho drona či údaje o registrácii, opýtaj sa ma. Kým to neoveríš z oficiálneho "
-    + "zdroja, netvrď, že sa tam smie lietať.",
+    + "signál a najbližšiu pomoc. Predvídaj hrozby a jasne ma na ne upozorni.",
 };
 // uradne stranky a jedna komunitna mapa; AI ich nenahradza
 const DRONE_LINKS = [
   ["Slovensko: Dopravný úrad, zóny pre drony", "https://letectvo.nsat.sk/zemepisne-oblasti-uas/"],
   ["Slovensko: LPS SR, letecká mapa", "https://gis.lps.sk/"],
+  ["Slovensko: LPS SR, NOTAM a formuláre pre drony", "https://aim.lps.sk/web/index.php?fn=600&lng=sk"],
   ["Slovensko: komunitná mapa zón (neoficiálna)", "https://mapy.milujemedrony.sk/"],
   ["Slovinsko: úrad civilného letectva (po anglicky)", "https://www.caa.si/en/geographical-restrictions-for-uas.html"],
 ];
@@ -486,7 +480,8 @@ function renderAi() {
   $("#ai-kicker").textContent = drone ? "Prelet dronom" : "Opýtať sa AI";
   $("#ai-title").textContent = place.town ? `${place.label} · ${place.town}` : place.label;
   if (drone) {
-    $("#ai-body").innerHTML = droneFormHtml(place);
+    $("#ai-body").innerHTML = pilotHtml(place);
+    runCheck(false);
     return;
   }
   let body = "";
@@ -495,14 +490,17 @@ function renderAi() {
       `<button class="button${i === ai.selected ? " chosen" : ""}" data-act="ai-place" data-index="${i}">`
       + `${esc(p.label)}</button>`).join("") + "</div>";
   }
-  body += coordsRow(place.lat, place.lon);
-  body += '<div class="ai-topics">' + AI_TOPICS.map(([topic, label, iconName]) =>
-    `<button class="button${topic === "all" ? " primary" : ""}" `
-    + `data-act="${topic === "drone" ? "ai-drone" : "ai-ask"}" data-topic="${topic}">`
-    + `${icon(iconName)}${esc(label)}</button>`).join("") + "</div>";
-  body += '<div class="note">Otvorí sa zdieľacia ponuka s pripravenou otázkou. Vyber AI appku. Ak tam nie je, '
-    + "zvoľ Kopírovať a otázku do nej vlož. Potrebuje signál. AI sa môže mýliť. Odpoveď AI nie je povolenie "
-    + "na let; Prelet dronom otvorí výpočet rádia a mapy zón.</div>";
+  const topic = ai.topic || "all";
+  body += coordsRow(place.lat, place.lon)
+    + `<button class="button primary full" data-act="ai-drone">${icon("drone")}Prelet dronom: sprievodca krok `
+    + "za krokom</button>"
+    + "<h3>Iná otázka: 1. Čo chceš vedieť?</h3>"
+    + '<div class="actions">' + AI_TOPICS.map(([key, label, iconName]) =>
+      `<button class="button${key === topic ? " chosen" : ""}" data-act="ai-topic" data-topic="${key}">`
+      + `${icon(iconName)}${esc(label)}</button>`).join("") + "</div>"
+    + "<h3>2. Ktorú AI?</h3>" + providersHtml(topic)
+    + '<div class="note">Otázka sa skopíruje a otvorí sa stránka AI. Do poľa na písanie podrž prst, vyber Vložiť '
+    + "a odošli. Potrebuje signál. AI sa môže mýliť.</div>";
   $("#ai-body").innerHTML = body;
 }
 
@@ -539,31 +537,6 @@ function closeAi() {
   ai = null;
   aiGroup.clearLayers();
   $("#ai").hidden = true;
-}
-
-/* Otazka sa posle cez Zdielat do appky, ktoru si vyberies, inak sa skopiruje. */
-function askAi(topic) {
-  if (!ai) return;
-  const place = ai.places[ai.selected];
-  const topics = topic === "all" ? ["sights", "danger", "drone"] : [topic];
-  let text = `Dnes je ${new Date().toLocaleDateString("sk-SK")}. Miesto: GPS ${place.lat.toFixed(6)}, `
-    + `${place.lon.toFixed(6)}${place.town ? `, pri obci ${place.town}` : ""}`
-    + `${place.object ? `, objekt: ${place.object}` : ""}.\n\n`;
-  text += topics.map((t, i) => `${topics.length > 1 ? `${i + 1}. ` : ""}${AI_QUESTIONS[t]}`).join("\n\n");
-  if (topics.includes("drone")) text += flightText(place);
-  if (topics.includes("sights") && place.names.length) {
-    text += `\n\nMapa v okolí uvádza: ${place.names.join(", ")}. Doplň, čo o nich vieš, aj čo chýba.`;
-  }
-  text += "\n\nVyhľadaj aktuálne informácie na webe, odpovedaj po slovensky, pri informáciách uveď zdroj "
-    + "s odkazom a dátumom a ak niečo nevieš overiť, jasne to napíš.";
-  const copy = () => {
-    if (!navigator.clipboard) return toast("Kopírovanie sa nepodarilo");
-    return navigator.clipboard.writeText(text).then(
-      () => toast("Otázka je skopírovaná, vlož ju do AI appky"), () => toast("Kopírovanie sa nepodarilo"));
-  };
-  if (navigator.share) {
-    navigator.share({ text }).catch((error) => { if (error.name !== "AbortError") copy(); });
-  } else copy();
 }
 
 /* ================= dron: akcny radius ================= */
@@ -759,19 +732,11 @@ function droneSelect(field, label, options) {
 const droneOption = (value, chosen, text) =>
   `<option value="${value}"${value === chosen ? " selected" : ""}>${esc(text)}</option>`;
 
-function droneFormHtml(place) {
-  const groups = [...new Set(Object.values(DRONES).map((d) => d.group))];
-  const models = groups.map((group) => `<optgroup label="${esc(group)}">` + Object.entries(DRONES)
-    .filter(([, d]) => d.group === group)
-    .map(([key, d]) => droneOption(key, droneForm.model, d.name)).join("") + "</optgroup>").join("");
+/* Vypocet doletu; dron a bateria sa vyberaju v kroku 0. */
+function droneCalcHtml() {
   const battery = droneBattery(droneForm.model, droneForm.battery);
-  let selects = droneSelect("model", "Dron", models);
+  let selects = "";
   if (battery) {
-    const { batteries } = DRONES[droneForm.model];
-    if (batteries.length > 1) {
-      selects += droneSelect("battery", "Batéria", batteries.map((b) =>
-        droneOption(b.id, battery.id, `${b.name}, do ${b.minutes} min`)).join(""));
-    }
     const profiles = droneProfiles(droneForm.model, battery);
     if (profiles.length > 1) {
       selects += droneSelect("profile", "Spôsob letu", profiles.map((p) =>
@@ -786,21 +751,16 @@ function droneFormHtml(place) {
     : "Výdrž je predvyplnená z laboratórneho údaja DJI (bez vetra, do vybitia). Prepíš ju na to, čo tvoja "
       + `batéria naozaj vydrží, appka si to zapamätá.${battery.guess && droneForm.profile === "time"
         ? " Rýchlosť je môj opatrný odhad, over si ju." : ""}`;
-  return coordsRow(place.lat, place.lon)
-    + `<div class="drone-fields">${selects}${fields}</div>`
+  return `<div class="drone-fields">${selects}${fields}</div>`
     + `<div class="note">${esc(hint)}</div>`
     + `<div id="drone-result">${droneResult()}</div>`
-    + '<div class="ai-topics"><button class="button primary" data-act="drone-draw">'
-    + `${icon("target")}Vyznačiť na mape</button><button class="button" data-act="ai-ask" data-topic="drone">`
-    + "<b>AI</b>Opýtať sa na prelet</button></div>"
+    + '<button class="button primary full" data-act="drone-draw">'
+    + `${icon("target")}Vyznačiť dolet na mape</button>`
     + '<div class="note warning">Kruh ukazuje iba výdrž batérie, nie kam smieš letieť. V otvorenej kategórii '
     + "musíš drona stále vidieť a letieť najviac 120 m nad zemou.</div>"
     + '<div class="note">Ak zadaná rýchlosť už protivietor zahŕňa, nechaj vietor 0. Vietor v m/s vynásob 3,6. '
     + "Appka neráta chlad, stúpanie, nárazy vetra, terén ani dosah signálu.</div>"
-    + droneSpecs()
-    + "<h3>Pred štartom over zóny</h3>"
-    + DRONE_LINKS.map(([label, url]) => `<div class="actions">${link(url, "external", label)}</div>`).join("")
-    + `<div class="actions"><button class="button" data-act="ai-back">Späť na témy</button></div>`;
+    + droneSpecs();
 }
 
 /* Prekresli formular a necha ho odrolovany na tom istom mieste. */
@@ -893,27 +853,11 @@ function editFlight() {
   Object.assign(droneForm, { minutes: decimal(flight.minutes), speed: decimal(flight.speed),
     wind: decimal(flight.wind), reserve: decimal(flight.reserve) });
   ai = { places: [{ label: "Miesto štartu", lat: flight.lat, lon: flight.lon, town: "", object: "", names: [] }],
-    selected: 0, view: "drone" };
+    selected: 0, view: "drone", calc: true };
   aiGroup.clearLayers();
   $("#ai").hidden = false;
   renderAi();
-  $("#ai-body").scrollTop = 0;
-}
-
-/* Veta o planovanom lete do otazky pre AI. */
-function flightText(place) {
-  const form = ai.view === "drone" ? droneValues().values : null;
-  const marked = flight && Lookup.distance(flight.lat, flight.lon, place.lat, place.lon) < 30 ? flight : null;
-  const values = form || marked;
-  if (!values) return "";
-  const { radius } = droneRange(values);
-  const battery = droneBattery(values.model, values.battery);
-  const pack = battery && battery.id === "plus" ? " s batériou Plus" : "";
-  return `\n\nDron: ${DRONES[values.model].name}${pack}. Výdrž batérie ${decimal(values.minutes)} min, rezerva `
-    + `${decimal(values.reserve)} %, rýchlosť ${decimal(values.speed)} km/h, vietor ${decimal(values.wind)} km/h. `
-    + (radius ? `Z výdrže batérie vychádza polomer ${Lookup.formatDistance(radius)} od štartu; over zóny a `
-      + "prekážky v celom tomto okruhu a aj aktuálny vietor."
-      : "Pri takom vetre by sa dron nemusel vrátiť; over aktuálny vietor.");
+  $("#calc").scrollIntoView({ block: "start" });
 }
 
 /* ================= karta po tuknuti ================= */
@@ -1362,7 +1306,6 @@ document.body.addEventListener("click", async (event) => {
   if (action === "sights-retry") reloadSights();
   if (action === "sight") showSight(button.dataset.id);
   if (action === "ai") openAi();
-  if (action === "ai-ask") askAi(button.dataset.topic);
   if ((action === "ai-drone" || action === "ai-back") && ai) {
     ai.view = action === "ai-drone" ? "drone" : "";
     renderAi();
