@@ -211,6 +211,8 @@ function fillSheet(iconName, type, title, where, body, foot, key) {
     + (where ? `<p class="where">${icon("pin")}<span>${esc(where)}</span></p>` : "") + "</div>"
     + '<button class="icon-button ai-open" data-act="ai" aria-label="Opýtať sa AI">AI</button>'
     + `<button class="icon-button" data-act="close" aria-label="Zavrieť">${icon("close")}</button>`;
+  const spot = mode === "here" ? me : pick && pick.latlng;       // pri polozke zo zoznamu je to jej poloha
+  $("#sheet-drone").innerHTML = spot ? droneButton(spot.lat, spot.lon === undefined ? spot.lng : spot.lon) : "";
   old.innerHTML = body + `<footer class="object-foot">${foot}</footer>`;
   $("#sheet").dataset.shown = key;
   old.scrollTop = scroll;
@@ -231,10 +233,12 @@ const coordsRow = (lat, lon, big) => {
     + `<button class="icon-button" data-act="copy" data-text="${text}" aria-label="Kopírovať súradnice">${icon("copy")}</button></div>`;
 };
 
-/* Tlacidlo na karte miesta: radius dronu presne z tychto suradnic. */
+const APP_VERSION = "2.6";        // rovnake cislo ako v sw.js
+
+/* Tlacidlo pripnute na karte miesta (neodroluje sa): radius dronu presne z tychto suradnic. */
 const droneButton = (lat, lon) =>
   `<button class="drone-start" data-act="drone-spot" data-lat="${lat}" data-lon="${lon}">`
-  + `${icon("drone")}<span>Rádius dronu odtiaľto<small>zadaj batériu a vyznač kruh na mape</small></span></button>`;
+  + `${icon("drone")}<span>Rádius dronu odtiaľto<small>zadaj batériu a vyznač kruh na mape</small></span><em>v${APP_VERSION}</em></button>`;
 
 function whereText(place, areas) {
   let where = "";
@@ -1055,7 +1059,7 @@ function renderPick() {
     chips += `<span class="chip">${icon("target")}${esc(Lookup.formatDistance(metres))} od teba</span>`;
   }
   if (chips) body += `<div class="chips">${chips}</div>`;
-  body += coordsRow(latlng.lat, latlng.lng) + droneButton(latlng.lat, latlng.lng);
+  body += coordsRow(latlng.lat, latlng.lng);
 
   if (!result) {
     body += skeletons;
@@ -1244,7 +1248,7 @@ function renderHere() {
   const where = spot ? whereText(spot.place, spot.areas) : "";
   const title = spot && spot.place
     ? (spot.place.distance_text ? `pri: ${spot.place.name}` : spot.place.name) : "Moja poloha";
-  let body = coordsRow(me.lat, me.lon, true) + droneButton(me.lat, me.lon) + '<div class="stats">'
+  let body = coordsRow(me.lat, me.lon, true) + '<div class="stats">'
     + `<div class="stat"><span>${icon("target")}Presnosť</span><b>±${Math.round(me.accuracy)} m</b></div>`
     + `<div class="stat"><span>${icon("mountain")}Nadm. výška (GPS)</span><b>`
     + `${typeof me.altitude === "number" ? `${Math.round(me.altitude)} m` : "—"}</b></div></div>`;
@@ -1517,7 +1521,14 @@ async function start() {
   $("#install-hint").hidden = !iphone || navigator.standalone === true;
   if ("serviceWorker" in navigator) {
     try {
-      await navigator.serviceWorker.register("sw.js");
+      // Ked sa stiahne nova verzia, appka sa sama raz nacita znova (pri prvej instalacii netreba).
+      if (navigator.serviceWorker.controller) {
+        navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
+      }
+      const worker = await navigator.serviceWorker.register("sw.js");
+      document.addEventListener("visibilitychange", () => {      // appka vytiahnuta z pozadia
+        if (document.visibilityState === "visible") worker.update().catch(() => {});
+      });
       await navigator.serviceWorker.ready;
       $("#offline-state").textContent = "Appka je uložená v telefóne, spustí sa aj bez signálu.";
     } catch (error) {

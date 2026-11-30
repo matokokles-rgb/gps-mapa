@@ -132,7 +132,10 @@ a { color: var(--blue); text-decoration: none; }
 .sights-toggle span { flex: 1; min-width: 0; font-weight: 600; }
 .sights-toggle span b { display: block; color: var(--amber); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .icon.turn { transform: rotate(180deg); color: var(--muted); }
-.drone-start { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 10px; padding: 11px 13px;
+.sheet-drone { flex: none; padding: 0 16px; }
+.sheet-drone:empty { display: none; }
+.drone-start em { font-style: normal; font-size: 11px; opacity: .7; }
+.drone-start { display: flex; align-items: center; gap: 10px; width: 100%; margin: 9px 0 5px; padding: 9px 13px;
   text-align: left; border-radius: 14px; background: var(--amber); color: #1a1002; }
 .drone-start > .icon { width: 24px; height: 24px; flex: none; }
 .drone-start span { flex: 1; min-width: 0; font-weight: 700; }
