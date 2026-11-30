@@ -405,6 +405,7 @@ function showSight(id) {
     details: spot.details, wikidata: spot.wikidata, wikipedia: spot.wikipedia, shape: spot.shape };
   clearTimeout(clickTimer);
   const latlng = L.latLng(spot.lat, spot.lon);
+  markSpot(spot.lat, spot.lon);
   pick = { number: ++pickNumber, latlng, selected: 0, wiki: {}, sights: list, sight: spot,
     result: { items: [item], areas: [], place: null, local: false, pack: null, notes: [] } };
   follow = false;
@@ -789,16 +790,78 @@ function droneReset() {
   droneRedraw();
 }
 
+/* Posledne miesto, ktore pouzivatel vyznacil; odtial sa kresli dolet po tuknuti na oranzove pole. */
+let lastSpot = recall("spot");
+
+function markSpot(lat, lon) {
+  lastSpot = { lat, lon };
+  remember("spot", lastSpot);
+}
+
+/* Odstup od zastavby: v podkategorii A3 je to 150 m, inak iba pas pre lepsiu viditelnost. */
+function groundKeep() {
+  const saved = recall("pilot") || {};
+  const entry = (saved.drones || {})[flight.model] || {};
+  return Preflight.subcategory({ cls: entry.cls, weight: entry.weight, a2: saved.a2 }) === "A3" ? 150 : 30;
+}
+
+/* Ukaze cely kruh pod oranzovym polom. */
+function showCircle() {
+  const chip = $("#drone-chip");
+  map.fitBounds(L.latLng(flight.lat, flight.lon).toBounds(flight.radius * 2),
+    { paddingTopLeft: [20, chip.offsetTop + chip.offsetHeight + 12], paddingBottomRight: [20, 40] });
+}
+
+/* Tuknutie na oranzove pole: dolet od posledneho vyznaceneho miesta. */
+function flightHere() {
+  if (!flight) return;
+  const spot = lastSpot || me;
+  if (spot) {
+    flight = { ...flight, lat: spot.lat, lon: spot.lon };
+    remember("flight", flight);
+  }
+  closeSheet();
+  follow = false;
+  updateLocateButton();
+  drawFlight();
+  showCircle();
+}
+
+/* Legenda farieb a stav kontroly v oranzovom poli. */
+function drawZoneKey(state) {
+  const box = $("#zone-key");
+  if (!box || !flight) return;
+  const again = ' <button class="button" data-act="zone-retry">Skúsiť znova</button>';
+  const notes = [];
+  if (state.airport) notes.push("<em>Štart je v pásme letiska: neodporúčam lietať.</em>");
+  if (state.loading) notes.push(`Kontrolujem mapu: ${state.done} z ${state.total}. Sivá = zatiaľ neoverené.`);
+  else if (state.failed) notes.push(`Časť mapy sa nenačítala (sivá).${again}`);
+  if (state.extra === "busy") notes.push("Ešte overujem elektrické vedenia a väznice…");
+  if (state.extra === "failed") {
+    notes.push(`<em>Elektrické vedenia a väznice som neoveril.</em>${state.loading || state.failed ? "" : again}`);
+  }
+  if (state.rough) notes.push("Veľký okruh: menšie objekty môžu chýbať.");
+  const far = flight.radius > 1000 ? " Drona musíš stále vidieť, na celý kruh nedovidíš." : "";
+  notes.push(`Zelená nie je povolenie. NOTAM a dočasné zóny appka nevidí.${far}`);
+  notes.push("<strong>Ťukni na toto pole:</strong> dolet od posledného ťuknutého miesta.");
+  box.innerHTML = '<p class="zone-colors"><span><i class="go"></i>bez nájdenej prekážky</span>'
+    + '<span><i class="care"></i>pozor, objekty</span><span><i class="no"></i>neodporúčam lietať</span></p>'
+    + notes.map((note) => `<small>${note}</small>`).join("");
+}
+
 /* Kruh akcneho radiusu a listok s udajmi. */
 function drawFlight() {
   droneGroup.clearLayers();
   const chip = $("#drone-chip");
   chip.hidden = !flight;
-  if (!flight) return;
+  if (!flight) {
+    Zones.clear();
+    return;
+  }
   const home = [flight.lat, flight.lon];
   const size = Lookup.formatDistance(flight.radius);
-  L.circle(home, { radius: flight.radius, color: "#f5b342", weight: 2.5, dashArray: "8 8",
-    fillColor: "#f5b342", fillOpacity: .07, interactive: false }).addTo(droneGroup);
+  L.circle(home, { radius: flight.radius, color: "#fff", weight: 2.5, dashArray: "8 8", fill: false,
+    interactive: false }).addTo(droneGroup);
   L.circleMarker(home, { radius: 6, color: "#04131c", weight: 2, fillColor: "#f5b342", fillOpacity: 1,
     interactive: false }).addTo(droneGroup);
   marker([flight.lat + flight.radius / 110540, flight.lon],
@@ -806,7 +869,9 @@ function drawFlight() {
   chip.innerHTML = `${icon("drone")}<div><b>Akčný rádius ${esc(size)}</b><small>${decimal(flight.minutes)} min · `
     + `${decimal(flight.speed)} km/h · vietor ${decimal(flight.wind)} · rezerva ${decimal(flight.reserve)} %</small></div>`
     + '<button class="button" data-act="drone-edit">Upraviť</button>'
-    + `<button class="icon-button" data-act="drone-clear" aria-label="Zrušiť rádius">${icon("close")}</button>`;
+    + `<button class="icon-button" data-act="drone-clear" aria-label="Zrušiť rádius">${icon("close")}</button>`
+    + '<div id="zone-key" class="zone-key"></div>';
+  Zones.show(map, flight, groundKeep(), drawZoneKey);
 }
 
 function markFlight() {
@@ -824,12 +889,12 @@ function markFlight() {
   const place = ai.places[ai.selected];
   flight = { ...values, lat: place.lat, lon: place.lon, radius };
   remember("flight", flight);
+  markSpot(place.lat, place.lon);
   closeSheet();                   // zavrie kartu aj okno AI, nech je vidiet cely kruh
   follow = false;
   updateLocateButton();
   drawFlight();
-  map.fitBounds(L.latLng(flight.lat, flight.lon).toBounds(radius * 2),
-    { paddingTopLeft: [20, 170], paddingBottomRight: [20, 90] });
+  showCircle();
 }
 
 function editFlight() {
@@ -886,6 +951,7 @@ async function findAt(latlng, wanted) {
 async function startPick(latlng) {
   const current = { number: ++pickNumber, latlng, result: null, selected: 0, wiki: {} };
   pick = current;
+  markSpot(latlng.lat, latlng.lng);
   follow = false;
   updateLocateButton();
   openSheet("pick");
@@ -1300,6 +1366,8 @@ document.body.addEventListener("click", async (event) => {
   if (action === "drone-draw") markFlight();
   if (action === "drone-reset" && ai) droneReset();
   if (action === "drone-edit") editFlight();
+  if (action === "drone-here") flightHere();
+  if (action === "zone-retry") Zones.retry();
   if (action === "drone-clear") {
     flight = null;
     remember("flight", null);

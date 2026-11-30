@@ -614,10 +614,10 @@ const Lookup = (() => {
   const WATER_LAYERS = { water: [3], waterway: [2], water_name: [1, 2] };
 
   /* Prvky vybranych vrstiev z jednej dlazdice (format Mapbox Vector Tile). */
-  function decodeTile(buffer, tileX, tileY, layers = WATER_LAYERS) {
+  function decodeTile(buffer, tileX, tileY, layers = WATER_LAYERS, zoom = TILE_ZOOM) {
     const text = new TextDecoder();
     const found = [];
-    const size = 2 ** TILE_ZOOM;
+    const size = 2 ** zoom;
     fields(new Uint8Array(buffer)).forEach(([number, layer]) => {
       if (number !== 3) return;
       const parts = fields(layer);
@@ -672,17 +672,17 @@ const Lookup = (() => {
   let tilePattern = null;
 
   /* Stiahne dlazdicu a ulozi z nej to, co vrati convert. */
-  async function loadTile(prefix, x, y, layers, convert = (features) => features) {
-    return Store.cached(`${prefix}:${TILE_ZOOM}/${x}/${y}`, async () => {
+  async function loadTile(prefix, x, y, layers, convert = (features) => features, zoom = TILE_ZOOM) {
+    return Store.cached(`${prefix}:${zoom}/${x}/${y}`, async () => {
       if (!tilePattern) {
         tilePattern = getJson(TILES, 8000).then((data) => data.tiles[0]);
         tilePattern.catch(() => { tilePattern = null; });
       }
-      const url = (await tilePattern).replace("{z}", TILE_ZOOM).replace("{x}", x).replace("{y}", y);
+      const url = (await tilePattern).replace("{z}", zoom).replace("{x}", x).replace("{y}", y);
       try {
         const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
         if (!response.ok) throw new Error(`server odpovedal chybou ${response.status}`);
-        return convert(decodeTile(await response.arrayBuffer(), x, y, layers));
+        return convert(decodeTile(await response.arrayBuffer(), x, y, layers, zoom));
       } catch (error) {
         tilePattern = null;                 // nabuduce si adresu vypyta znova
         throw error;
@@ -693,8 +693,8 @@ const Lookup = (() => {
   const tile = (x, y) => loadTile("ofm", x, y, WATER_LAYERS);
 
   /* Cisla [x, y] dlazdic, ktore zasahuju do okolia bodu. */
-  function tileNumbers(lat, lon, reach) {
-    const size = 2 ** TILE_ZOOM;
+  function tileNumbers(lat, lon, reach, zoom = TILE_ZOOM) {
+    const size = 2 ** zoom;
     const column = (x) => Math.floor((x + 180) / 360 * size);
     const row = (y) => Math.floor((1 - Math.asinh(Math.tan(rad(y))) / Math.PI) / 2 * size);
     const high = reach / 110540;
