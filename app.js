@@ -231,6 +231,11 @@ const coordsRow = (lat, lon, big) => {
     + `<button class="icon-button" data-act="copy" data-text="${text}" aria-label="Kopírovať súradnice">${icon("copy")}</button></div>`;
 };
 
+/* Tlacidlo na karte miesta: radius dronu presne z tychto suradnic. */
+const droneButton = (lat, lon) =>
+  `<button class="drone-start" data-act="drone-spot" data-lat="${lat}" data-lon="${lon}">`
+  + `${icon("drone")}<span>Rádius dronu odtiaľto<small>zadaj batériu a vyznač kruh na mape</small></span></button>`;
+
 function whereText(place, areas) {
   let where = "";
   if (place) {
@@ -903,7 +908,13 @@ function editFlight() {
   droneChoose();                                // doplni platnu bateriu a profil aj pre radius z verzie 1.9
   Object.assign(droneForm, { minutes: decimal(flight.minutes), speed: decimal(flight.speed),
     wind: decimal(flight.wind), reserve: decimal(flight.reserve) });
-  ai = { places: [{ label: "Miesto štartu", lat: flight.lat, lon: flight.lon, town: "", object: "", names: [] }],
+  openCalc(flight.lat, flight.lon);
+}
+
+/* Otvori rovno vypocet doletu pre dane miesto startu. */
+function openCalc(lat, lon) {
+  clearTimeout(clickTimer);
+  ai = { places: [{ label: "Miesto štartu", lat, lon, town: "", object: "", names: [] }],
     selected: 0, view: "drone", calc: true };
   aiGroup.clearLayers();
   $("#ai").hidden = false;
@@ -1044,7 +1055,7 @@ function renderPick() {
     chips += `<span class="chip">${icon("target")}${esc(Lookup.formatDistance(metres))} od teba</span>`;
   }
   if (chips) body += `<div class="chips">${chips}</div>`;
-  body += coordsRow(latlng.lat, latlng.lng);
+  body += coordsRow(latlng.lat, latlng.lng) + droneButton(latlng.lat, latlng.lng);
 
   if (!result) {
     body += skeletons;
@@ -1233,7 +1244,7 @@ function renderHere() {
   const where = spot ? whereText(spot.place, spot.areas) : "";
   const title = spot && spot.place
     ? (spot.place.distance_text ? `pri: ${spot.place.name}` : spot.place.name) : "Moja poloha";
-  let body = coordsRow(me.lat, me.lon, true) + '<div class="stats">'
+  let body = coordsRow(me.lat, me.lon, true) + droneButton(me.lat, me.lon) + '<div class="stats">'
     + `<div class="stat"><span>${icon("target")}Presnosť</span><b>±${Math.round(me.accuracy)} m</b></div>`
     + `<div class="stat"><span>${icon("mountain")}Nadm. výška (GPS)</span><b>`
     + `${typeof me.altitude === "number" ? `${Math.round(me.altitude)} m` : "—"}</b></div></div>`;
@@ -1367,6 +1378,7 @@ document.body.addEventListener("click", async (event) => {
   if (action === "drone-reset" && ai) droneReset();
   if (action === "drone-edit") editFlight();
   if (action === "drone-here") flightHere();
+  if (action === "drone-spot") openCalc(Number(button.dataset.lat), Number(button.dataset.lon));
   if (action === "zone-retry") Zones.retry();
   if (action === "drone-clear") {
     flight = null;
