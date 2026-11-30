@@ -10,6 +10,7 @@ const Lookup = (() => {
   const TILE_ZOOM = 14;
   const TILE_REACH = 500;     // okolie bodu pre vodne toky z dlazdic (smer toku a sipky)
   const LAKE_REACH = 1500;    // popis s nazvom vodnej plochy moze byt dalej od tuknutia
+  const AROUND_WATER = 500;   // voda v okoli, ktora sa ukaze, ked priamo pod tuknutim nie je
   const NEAR_WATER = 30;      // do tejto vzdialenosti od ciary toku si tukol na vodu
   const ON_WATER = 20;        // vodny tok je siroky a ciara v mape je v jeho strede
   // skusaju sa v tomto poradi; ked prvy neodpovie, pride na rad dalsi
@@ -773,6 +774,51 @@ const Lookup = (() => {
     return addFlow([item], records, lat, lon);
   }
 
+  /* Toky a vodne plochy v okoli bodu, najblizsie prve. Kusy z viacerych dlazdic sa spoja. */
+  async function waterNear(lat, lon) {
+    const features = await tilesAround(lat, lon, AROUND_WATER);
+    const found = [];
+    const streams = new Map();
+    features.filter((f) => f.layer === "waterway" && (f.name || !["ditch", "drain"].includes(f.className)))
+      .forEach((f) => {
+        const key = `${f.className}|${f.name || ""}`;
+        const tags = f.name ? { waterway: f.className, name: f.name } : { waterway: f.className };
+        if (!streams.has(key)) streams.set(key, { tags, type: "line", lines: [] });
+        streams.get(key).lines.push(...f.lines);
+      });
+    found.push(...streams.values());
+
+    const still = features.filter((f) => f.layer === "water" && !["river", "swimming_pool"].includes(f.className));
+    let rest = still.flatMap((f) => f.lines.map((ring) => ({ ring, kind: f.className })));
+    const within = ([y, x], ring) => insideRings(y, x, [ring]);
+    const touch = (a, b) => a.some((p) => within(p, b)) || b.some((p) => within(p, a));
+    while (rest.length) {
+      const lake = [rest.shift()];
+      for (let i = 0; i < lake.length; i++) {
+        const joined = rest.filter((other) => touch(other.ring, lake[i].ring));
+        lake.push(...joined);
+        rest = rest.filter((other) => !joined.includes(other));
+      }
+      const lines = lake.map((part) => part.ring);
+      const label = features.find((f) => f.layer === "water_name" && f.name
+        && f.lines.some((line) => line.some((p) => lines.some((ring) => within(p, ring)))));
+      const tags = { natural: "water", water: lake[0].kind };
+      if (label) tags.name = label.name;
+      found.push({ tags, type: "polygon", lines });
+    }
+
+    const records = [...streams.values()].map((s) => ({ kind: "way", tags: s.tags, lines: s.lines }));
+    const items = found.map((w) => ({ ...w, metres: toLines(lat, lon, w.lines) }))
+      .filter((w) => w.metres <= AROUND_WATER)
+      .sort((a, b) => a.metres - b.metres).slice(0, 6)
+      .map((w, number) => {
+        const item = makeItem("way", number, w.tags, w.metres, false, { type: w.type, lines: w.lines });
+        return Object.assign(item, { id: `near/${number}/${lat.toFixed(5)},${lon.toFixed(5)}`, osm: null,
+          metres: w.metres, nearby: true });
+      });
+    return addFlow(items, records, lat, lon);
+  }
+
   /* Z internetu: voda z dlazdic, ostatne objekty z Overpass, obec z Nominatim. */
   async function quick(lat, lon, wanted) {
     const [water, town] = await Promise.allSettled(
@@ -785,13 +831,16 @@ const Lookup = (() => {
     const [objects] = await Promise.allSettled([around(lat, lon, wanted)]);
     const address = town;
     const base = address.status === "fulfilled" ? address.value : { items: [], areas: [], place: null };
+    const near = await waterNear(lat, lon).catch(() => []);
+    const withWater = (items) => [...items, ...near.filter((w) =>
+      !(w.name && items.some((i) => i.icon === "waves" && i.name === w.name)))];
     if (objects.status === "fulfilled") {
       // nic priamo pri bode: vzdialeny objekt z Nominatim sa za toto miesto nevydava
-      return { ...base, items: objects.value };
+      return { ...base, items: withWater(objects.value) };
     }
-    if (address.status !== "fulfilled") throw address.reason;
+    if (address.status !== "fulfilled" && !near.length) throw address.reason;
     const items = base.items.filter((item) => item.inside || item.metres <= 40);
-    return { ...base, items, partial: true };
+    return { ...base, items: withWater(items), partial: true };
   }
 
   /* Najblizsi adresovatelny objekt (Nominatim): najviac 1 poziadavka za sekundu, iba po tuknuti. */

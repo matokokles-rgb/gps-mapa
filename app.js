@@ -233,7 +233,8 @@ const coordsRow = (lat, lon, big) => {
     + `<button class="icon-button" data-act="copy" data-text="${text}" aria-label="Kopírovať súradnice">${icon("copy")}</button></div>`;
 };
 
-const APP_VERSION = "2.6";        // rovnake cislo ako v sw.js
+const APP_VERSION = "2.9";        // rovnake cislo ako v sw.js
+document.querySelectorAll("[data-version]").forEach((box) => { box.textContent = `verzia ${APP_VERSION}`; });
 
 /* Tlacidlo pripnute na karte miesta (neodroluje sa): radius dronu presne z tychto suradnic. */
 const droneButton = (lat, lon) =>
@@ -459,7 +460,8 @@ function aiPlaces() {
     const item = result && (result.items[pick.selected] || result.items[0]);
     return [{ label: "Ťuknuté miesto", lat: pick.latlng.lat, lon: pick.latlng.lng,
       town: result ? townName(result.place, result.areas) : "",
-      object: item && item.name ? `${item.type} „${item.name}“` : "", names: listNames(sights) }];
+      object: item && item.name ? `${item.type} „${item.name}“${item.nearby ? ` (${item.distance_text} od miesta)` : ""}` : "",
+      names: listNames(sights) }];
   }
   const places = [];
   if (me) {
@@ -950,9 +952,11 @@ async function findAt(latlng, wanted) {
     const answer = await Lookup.quick(lat, lng, wanted);
     let found = answer.items.length
       ? "Ukazujem, čo je na tomto mieste podľa internetu." : "Ani na internete som tu nič nenašiel.";
+    const onlyNear = answer.items.length && answer.items[0].nearby;
+    if (onlyNear) found = "Priamo na tomto bode voda zakreslená nie je. Ukazujem vodu v okolí.";
     if (answer.partial) {
-      found = "Server s objektmi mapy neodpovedal, preto môže niečo chýbať (napríklad vodný tok). "
-        + "Skús ťuknúť znova o chvíľu.";
+      found = `Server s objektmi mapy neodpovedal, preto môžu niektoré objekty chýbať. ${onlyNear ? found
+        : "Skús ťuknúť znova o chvíľu."}`;
     }
     notes.push(`${reason} ${found}`);
     return { ...empty, ...answer };
@@ -1027,6 +1031,31 @@ const detailRows = (details) => details.map((row) =>
     ? `<a href="${esc(row.url)}" target="_blank" rel="noopener">${esc(row.value)}</a>`
     : `<b>${esc(row.value)}</b>`)).join("");
 
+/* Bod toku alebo brehu najblizsie k tuknutiu. */
+function closestPoint(water, latlng) {
+  let at = null;
+  let best = Infinity;
+  water.shape.lines.forEach((line) => line.forEach((point) => {
+    const metres = Lookup.distance(latlng.lat, latlng.lng, point[0], point[1]);
+    if (metres < best) [best, at] = [metres, point];
+  }));
+  return at;
+}
+
+/* Voda v okoli: modre obrysy a stitky s nazvom a vzdialenostou. */
+function drawNearWater(list, latlng) {
+  const style = { color: "#4cc3ff", weight: 3, opacity: .9, interactive: false };
+  list.forEach((water) => {
+    const { type, lines } = water.shape;
+    if (type === "polygon") L.polygon(lines.map((line) => [line]), { ...style, fillOpacity: .4 }).addTo(pickGroup);
+    else L.polyline(lines, style).addTo(pickGroup);
+    if (!water.name && type !== "polygon") return;     // bezmenny tok bez stitka, nech sa neprekryvaju
+    const name = water.name || `${water.type} bez n\u00e1zvu`;
+    marker(closestPoint(water, latlng), `<div class="map-label river-label">${esc(name)} \u00b7 ${esc(water.distance_text)}</div>`,
+      [0, 0], [0, 0]).addTo(pickGroup);
+  });
+}
+
 function renderPick() {
   const { latlng, result, sight } = pick;      // sight: karta otvorena zo zoznamu zaujimavosti
   const items = result ? result.items : [];
@@ -1073,6 +1102,13 @@ function renderPick() {
     }
   }
 
+  const row = (other) => `<button class="place${other === item ? " chosen-water" : ""}" data-act="select" `
+    + `data-index="${items.indexOf(other)}"><span class="place-icon violet">${icon(other.icon)}</span>`
+    + `<div><b>${esc(other.name || other.type)}</b><small>${esc(other.name ? other.type : "bez názvu v mape")}</small></div>`
+    + `<span class="place-distance">${esc(other.inside ? "tu" : other.distance_text)}</span></button>`;
+  const near = items.filter((other) => other.nearby);
+  if (near.length) body += `<h3>Voda v okolí do 500 m</h3>${near.map(row).join("")}`;
+
   if (areas.length) {
     body += '<h3>Leží v</h3><div class="rows">'
       + areas.map((a) => `<span>${esc(a.type)}</span><b>${esc(a.name)}</b>`).join("") + "</div>";
@@ -1093,13 +1129,8 @@ function renderPick() {
     body += mapLinks(latlng.lat, latlng.lng) + "</div>";
   }
 
-  if (items.length > 1) {
-    body += "<h3>Ďalšie objekty tu</h3>" + items.map((other, index) => other === item ? "" :
-      `<button class="place" data-act="select" data-index="${index}">`
-      + `<span class="place-icon violet">${icon(other.icon)}</span>`
-      + `<div><b>${esc(other.name || other.type)}</b><small>${esc(other.name ? other.type : "bez názvu")}</small></div>`
-      + `<span class="place-distance">${esc(other.inside ? "tu" : other.distance_text)}</span></button>`).join("");
-  }
+  const rest = items.filter((other) => other !== item && !other.nearby);
+  if (rest.length) body += `<h3>Ďalšie objekty tu</h3>${rest.map(row).join("")}`;
 
   const where = sight ? (pick.sights.town ? `v okolí: ${pick.sights.town}` : "")
     : whereText(place, areas);
@@ -1110,6 +1141,7 @@ function renderPick() {
   const run = ++paintRun;
   Draw.highlight(pickGroup, item, result ? result.pack : null, latlng, () => run === paintRun)
     .catch((error) => console.error(error));
+  drawNearWater(near, latlng);
   pick.course = (item && item.course) || null;
   drawArrows();
 }
@@ -1408,6 +1440,12 @@ document.body.addEventListener("click", async (event) => {
     pick.selected = Number(button.dataset.index);
     renderPick();
     $("#sheet-body").scrollTop = 0;
+    const chosen = pick.result.items[pick.selected];
+    if (chosen && chosen.nearby) {                      // ukaz v mape tuknutie aj vybranu vodu
+      $("#sheet").classList.remove("tall");
+      fit([pick.latlng, ...(chosen.shape.type === "polygon" ? chosen.shape.lines.flat()
+        : [closestPoint(chosen, pick.latlng)])], 16);
+    }
   }
   if (action === "river" && here && here.river) {
     showRiver = true;
@@ -1500,6 +1538,107 @@ const splash = $("#splash");
 splash.addEventListener("click", () => splash.remove());
 splash.addEventListener("animationend", () => splash.remove());
 
+/* ================= aktualizacia appky ================= */
+/* Je verzia a vyssia ako b? "2.10" je vyssia ako "2.9". */
+function newerVersion(a, b) {
+  const [x, y] = [a, b].map((v) => String(v).split(".").map(Number));
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) {
+    if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  }
+  return false;
+}
+
+function showUpdate(title, text, notes, buttons) {
+  $("#update-title").textContent = title;
+  $("#update-text").textContent = text;
+  $("#update-notes").innerHTML = (notes || []).map((note) => `<li>${esc(note)}</li>`).join("");
+  const box = $("#update-buttons");
+  box.innerHTML = "";
+  buttons.forEach(([label, primary, run]) => {
+    const button = document.createElement("button");
+    button.className = `button full${primary ? " primary" : ""}`;
+    button.textContent = label;
+    button.addEventListener("click", () => run(button));
+    box.appendChild(button);
+  });
+  $("#update").hidden = false;
+}
+
+const hideUpdate = () => { $("#update").hidden = true; };
+
+const workerInfo = (worker) => new Promise((resolve) => {
+  const channel = new MessageChannel();
+  const timer = setTimeout(() => resolve(null), 3000);
+  channel.port1.onmessage = (event) => {
+    clearTimeout(timer);
+    resolve(event.data);
+  };
+  worker.postMessage("info", [channel.port2]);
+});
+
+let offered = "";                 // verzia, na ktoru uz okno pri tomto spusteni upozornilo
+
+/* Nova verzia je stiahnuta a caka: upozorni v okne. */
+async function offerUpdate(worker) {
+  const info = await workerInfo(worker);
+  if (!info || !newerVersion(info.version, APP_VERSION) || offered === info.version) return;
+  offered = info.version;
+  showUpdate(`Nová verzia ${info.version}`,
+    `Máš verziu ${APP_VERSION}. Nová je už stiahnutá v telefóne. Tvoje balíky a nastavenia ostanú.`,
+    info.notes, [
+      ["Spustiť novú verziu", true, (button) => {
+        button.disabled = true;
+        button.textContent = "Spúšťam…";
+        remember("version", info.version);            // po nacitani uz netreba druhe okno
+        worker.postMessage("apply");
+        setTimeout(() => location.reload(), 4000);    // poistka, ak by iPhone neohlasil prepnutie
+      }],
+      ["Neskôr", false, hideUpdate],
+    ]);
+}
+
+/* Verzia sa mohla prepnut sama (po uplnom zavreti appky): povie to jednym oknom. */
+async function announceUpdated(wasInstalled) {
+  const seen = recall("version");
+  remember("version", APP_VERSION);
+  const updated = seen ? newerVersion(APP_VERSION, seen) : wasInstalled;
+  if (!updated) return;
+  const worker = navigator.serviceWorker.controller;
+  const info = worker ? await workerInfo(worker) : null;
+  if (offered) return;                                // dolezitejsie je okno o este novsej verzii
+  showUpdate("Appka je aktualizovaná", `Teraz máš verziu ${APP_VERSION}.`,
+    info && info.version === APP_VERSION ? info.notes : [], [["Rozumiem", true, hideUpdate]]);
+}
+
+async function watchUpdates() {
+  const sw = navigator.serviceWorker;
+  const wasInstalled = Boolean(sw.controller);        // false iba pri prvej instalacii
+  if (wasInstalled) sw.addEventListener("controllerchange", () => location.reload(), { once: true });
+  announceUpdated(wasInstalled);
+  const registration = await sw.register("sw.js", { updateViaCache: "none" }).catch(async (error) => {
+    const old = await sw.getRegistration();           // bez signalu staci ta, co uz v telefone je
+    if (old) return old;
+    throw error;
+  });
+  const follow = (worker) => {
+    if (!worker || !sw.controller) return;
+    const ready = () => { if (worker.state === "installed") offerUpdate(worker); };
+    worker.addEventListener("statechange", ready);
+    ready();
+  };
+  registration.addEventListener("updatefound", () => follow(registration.installing));
+  follow(registration.waiting);                       // stiahnuta uz skor
+  follow(registration.installing);
+  const check = () => registration.update().catch(() => {});      // bez signalu sa nic nestane
+  check();                                                       // pri kazdom spusteni
+  document.addEventListener("visibilitychange", () => {          // a ked sa appka vytiahne z pozadia
+    if (document.visibilityState !== "visible") return;
+    offered = "";
+    if (registration.waiting) follow(registration.waiting);
+    check();
+  });
+}
+
 async function start() {
   updateFix();
   try {
@@ -1521,14 +1660,7 @@ async function start() {
   $("#install-hint").hidden = !iphone || navigator.standalone === true;
   if ("serviceWorker" in navigator) {
     try {
-      // Ked sa stiahne nova verzia, appka sa sama raz nacita znova (pri prvej instalacii netreba).
-      if (navigator.serviceWorker.controller) {
-        navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
-      }
-      const worker = await navigator.serviceWorker.register("sw.js");
-      document.addEventListener("visibilitychange", () => {      // appka vytiahnuta z pozadia
-        if (document.visibilityState === "visible") worker.update().catch(() => {});
-      });
+      await watchUpdates();
       await navigator.serviceWorker.ready;
       $("#offline-state").textContent = "Appka je uložená v telefóne, spustí sa aj bez signálu.";
     } catch (error) {

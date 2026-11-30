@@ -40,10 +40,22 @@
   <symbol id="i-bridge" viewBox="0 0 24 24"><path d="M3 9h18M3 9v9M21 9v9M3 18c2-6 6-6 9-6s7 0 9 6M12 9v3"/></symbol>
 </svg>
 
+<div id="update" class="update" role="dialog" aria-modal="true" aria-labelledby="update-title" hidden>
+  <div class="update-card">
+    <h2 id="update-title"></h2>
+    <p id="update-text"></p>
+    <ul id="update-notes"></ul>
+    <div id="update-buttons"></div>
+  </div>
+</div>
+
 <div id="splash" class="splash">
   <img src="icon-512.png" alt="MK">
   <h1>GPS mapa</h1>
-  <p>Martin Kokles 1971</p>
+  <div class="splash-owner">
+    <p>Martin Kokles 1971</p>
+    <small data-version></small>
+  </div>
 </div>
 
 <div id="map" aria-label="Mapa"></div>
@@ -57,7 +69,7 @@
   </nav>
 </div>
 
-<div class="owner">Martin Kokles 1971</div>
+<div class="owner">Martin Kokles 1971<small data-version></small></div>
 
 <div id="drone-chip" class="glass drone-chip" data-act="drone-here" hidden></div>
 <div id="risk-chip" class="glass risk-chip" hidden></div>

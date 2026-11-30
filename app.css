@@ -48,7 +48,8 @@ a { color: var(--blue); text-decoration: none; }
 .owner { position: fixed; z-index: 10; top: calc(var(--safe-top) + 55px); right: calc(var(--safe-right) + 10px);
   padding: 4px 10px; border-radius: 9px; background: rgba(14, 20, 29, .78); border: 1px solid var(--line);
   color: var(--green); font-size: 12px; font-weight: 600; letter-spacing: .6px; white-space: nowrap;
-  pointer-events: none; }
+  pointer-events: none; text-align: right; }
+.owner small { display: block; color: var(--text); font-size: 11px; letter-spacing: .3px; }
 .tools { position: fixed; z-index: 10; right: calc(var(--safe-right) + 10px);
   bottom: calc(var(--safe-bottom) + 22px); display: flex; flex-direction: column; gap: 10px; }
 .tools button { width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; }
@@ -119,6 +120,7 @@ a { color: var(--blue); text-decoration: none; }
 .place-icon.violet { background: rgba(183, 156, 255, .13); color: var(--violet); }
 .place div { flex: 1; min-width: 0; }
 .place b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.place.chosen-water { border-radius: 12px; background: rgba(76, 195, 255, .14); padding-left: 8px; padding-right: 8px; }
 .place small { display: block; color: var(--muted); font-size: 12px; }
 .place-distance { text-align: right; font-weight: 600; font-size: 13.5px; white-space: nowrap; }
 .place-distance .icon { width: 12px; height: 12px; color: var(--muted); vertical-align: -1px; margin-right: 4px; }
@@ -193,7 +195,7 @@ a { color: var(--blue); text-decoration: none; }
 .drone-specs { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin-top: 8px; font-size: 13px; }
 .drone-specs span { color: var(--muted); }
 .drone-specs b { text-align: right; font-weight: 650; }
-.drone-chip { position: fixed; z-index: 10; top: calc(var(--safe-top) + 90px); left: calc(var(--safe-left) + 10px);
+.drone-chip { position: fixed; z-index: 10; top: calc(var(--safe-top) + 104px); left: calc(var(--safe-left) + 10px);
   right: calc(var(--safe-right) + 10px); max-width: 460px; display: flex; align-items: center; gap: 9px;
   padding: 8px 9px 8px 12px; border-radius: 15px; border-color: rgba(245, 179, 66, .55); }
 .drone-chip > .icon { width: 22px; height: 22px; color: var(--amber); }
@@ -314,6 +316,14 @@ path.flow { stroke-dasharray: 3 19; animation: flow 1.3s linear infinite; }
 
 /* telefon na sirku: panel vlavo */
 /* ---------- uvodna obrazovka ---------- */
+.update { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center;
+  padding: 20px; background: rgba(0, 0, 0, .65); }
+.update-card { width: 100%; max-width: 380px; max-height: 85%; overflow-y: auto; padding: 20px; border-radius: 22px;
+  background: #141c27; border: 1px solid var(--amber); box-shadow: 0 18px 50px rgba(0, 0, 0, .6); }
+.update-card h2 { font-size: 21px; color: var(--amber); }
+.update-card p { margin-top: 8px; font-size: 15px; }
+.update-card ul { margin: 10px 0 2px 18px; font-size: 14px; color: var(--muted); }
+
 .splash { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 14px; padding: 20px; text-align: center;
   background: var(--bg); animation: splash-out .5s ease 2.2s forwards; }
@@ -321,6 +331,8 @@ path.flow { stroke-dasharray: 3 19; animation: flow 1.3s linear infinite; }
   border: 1px solid var(--line); box-shadow: 0 18px 50px rgba(0, 0, 0, .5); }
 .splash h1 { font-size: 24px; font-weight: 700; margin-top: 8px; }
 .splash p { color: var(--green); font-size: 17px; font-weight: 600; letter-spacing: 1px; }
+.splash-owner { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.splash-owner small { color: var(--text); font-size: 14px; font-weight: 600; }
 @keyframes splash-out { to { opacity: 0; visibility: hidden; } }
 
 @media (orientation: landscape) and (max-height: 520px) {
