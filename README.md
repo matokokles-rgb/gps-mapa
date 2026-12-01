@@ -81,6 +81,17 @@ Zóny sa berú zo súboru KML Dopravného úradu (letectvo.nsat.sk). Prevedie ic
 appka prestane ukazovať zelenú. V PC sa dá spustiť aj ručne: `python tools/zony.py` a nahrať nový
 `zony_sk.json`.
 
+## Kompas (od verzie 3.1)
+
+1. Vyznač dolet dronu (karta miesta → dron → vyznačiť).
+2. Vľavo dole ťukni na **Kompas** a povoľ **Pohyb a orientáciu**.
+3. Drž mobil naplocho a otáčaj sa. **Hore je vždy smer, kam mieri mobil**; mapa a farebné zóny sa točia s tebou.
+4. Karta dole hovorí, aká zóna je pred tebou a ako ďaleko. Farebný pruh ukazuje celý úsek až po okraj doletu.
+
+Ak si mimo kruhu doletu, kompas ukazuje od miesta štartu. Tlačidlami **−** a **+** mapu oddiališ alebo priblížiš,
+**×** kompas zavrie. Kompas telefónu je orientačný (ukazuje magnetický sever a ruší ho kov alebo magnet);
+ak je nepresný, pohni mobilom v tvare osmičky. Ak si prístup k senzoru zamietol, zavri appku úplne a otvor ju znova.
+
 ## Bez signálu
 | Funguje | Nefunguje |
 |---|---|

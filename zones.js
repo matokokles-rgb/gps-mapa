@@ -260,7 +260,65 @@ const Zones = (() => {
 
   function repaint() {
     connect();
+    if (area) area.picture = null;
     if (layer && layer.getContainer()) layer.getContainer().querySelectorAll("canvas").forEach((c) => paint(c));
+  }
+
+  /* Cely kruh nakresleny do jedneho obrazka tymi istymi pravidlami ako mapa; cita z neho kompas. */
+  function picture() {
+    if (area.picture) return area.picture;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 512;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    // priblizenie, pri ktorom ma polomer kruhu 128 z 256 bodov dlazdice
+    const z = Math.log2(128 * 40075017 * Math.cos(radians(area.lat)) / area.radius / 256);
+    const size = 2 ** z;
+    const x = (area.lon + 180) / 360 * size - 0.5;
+    const y = (1 - Math.asinh(Math.tan(radians(area.lat))) / Math.PI) / 2 * size - 0.5;
+    canvas.coords = { x, y, z };
+    paint(canvas);
+    area.picture = { data: ctx.getImageData(0, 0, 512, 512).data, x, y, size };
+    return area.picture;
+  }
+
+  /* Farby na priamke od bodu danym smerom (stupne od severu) po okraj kruhu.
+     Vrati [{color, from, to}] v metroch; prazdne pole = bod je mimo kruhu. */
+  function ahead(lat, lon, bearing) {
+    if (!area) return [];
+    const { data, x, y, size } = picture();
+    const step = area.radius / 256;                       // jeden bod obrazka
+    const north = Math.cos(radians(bearing)) / 110540;
+    const east = Math.sin(radians(bearing)) / (111320 * Math.cos(radians(lat)));
+    const parts = [];
+    for (let metres = 0; metres <= 2 * area.radius; metres += step) {
+      const a = lat + metres * north;
+      const o = lon + metres * east;
+      if (Lookup.distance(area.lat, area.lon, a, o) > area.radius - step) break;
+      const column = Math.floor(((o + 180) / 360 * size - x) * 512);
+      const row = Math.floor(((1 - Math.asinh(Math.tan(radians(a))) / Math.PI) / 2 * size - y) * 512);
+      const at = (row * 512 + column) * 4;
+      if (!(data[at + 3] > 127)) break;
+      const color = data[at + 1] > data[at] ? "green" : data[at + 1] > 90 ? "orange" : "red";
+      const last = parts[parts.length - 1];
+      if (last && last.color === color) last.to = metres + step;
+      else parts.push({ color, from: metres, to: metres + step });
+    }
+    // jediny bod na rozhrani dvoch farieb je iba rozmazany okraj: pripoji sa k prisnejsiemu susedovi
+    const weight = { green: 0, orange: 1, red: 2 };
+    for (let i = parts.length - 1; i >= 0; i--) {
+      if (parts.length < 2 || parts[i].to - parts[i].from > step * 1.5) continue;
+      const before = parts[i - 1];
+      const after = parts[i + 1];
+      if (before && (!after || weight[before.color] >= weight[after.color])) before.to = parts[i].to;
+      else after.from = parts[i].from;
+      parts.splice(i, 1);
+    }
+    return parts.reduce((all, part) => {
+      const last = all[all.length - 1];
+      if (last && last.color === part.color) last.to = part.to;
+      else all.push(part);
+      return all;
+    }, []);
   }
 
   function report() {
@@ -451,5 +509,5 @@ const Zones = (() => {
     toggleAll(map, options);
   }
 
-  return { show, retry, clear, toggleAll, refreshAll };
+  return { show, retry, clear, toggleAll, refreshAll, ahead };
 })();

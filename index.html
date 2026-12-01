@@ -18,6 +18,7 @@
 
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
   <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4.500M12 17.300v.200"/></symbol>
+  <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.500 8.500l-2 5-5 2 2-5z"/></symbol>
   <symbol id="i-drone" viewBox="0 0 24 24"><circle cx="5.500" cy="5.500" r="3"/><circle cx="18.500" cy="5.500" r="3"/><circle cx="5.500" cy="18.500" r="3"/><circle cx="18.500" cy="18.500" r="3"/><path d="M7.600 7.600l2.400 2.400M16.400 7.600L14 10M7.600 16.400L10 14M16.400 16.400L14 14"/><rect x="10" y="10" width="4" height="4" rx="1"/></symbol>
   <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></symbol>
   <symbol id="i-waves" viewBox="0 0 24 24"><path d="M3 7c2.2-2 4.3-2 6 0s3.8 2 6 0 3.8-2 6 0M3 12.5c2.2-2 4.3-2 6 0s3.8 2 6 0 3.8-2 6 0M3 18c2.2-2 4.3-2 6 0s3.8 2 6 0 3.8-2 6 0"/></symbol>
@@ -73,6 +74,34 @@
 
 <div id="drone-chip" class="glass drone-chip" data-act="drone-here" hidden></div>
 <div id="risk-chip" class="glass risk-chip" hidden></div>
+
+<button id="compass-button" class="glass compass-open" data-act="compass" hidden><svg class="icon"><use href="#i-compass"/></svg>Kompas</button>
+
+<div id="compass" class="compass" hidden>
+  <div id="compass-top" class="glass compass-top">
+    <svg viewBox="0 0 100 100" aria-hidden="true">
+      <circle cx="50" cy="50" r="46"/>
+      <path id="compass-north" d="M50 4l6 12H44z"/>
+      <text id="compass-S" class="n" x="50" y="17">S</text><text id="compass-V" x="83" y="50">V</text>
+      <text id="compass-J" x="50" y="83">J</text><text id="compass-Z" x="17" y="50">Z</text>
+      <path class="aim" d="M50 31l9 28-9-7-9 7z"/>
+    </svg>
+    <div><b id="compass-dir"></b><small id="compass-note"></small></div>
+    <button class="icon-button" data-act="compass-close" aria-label="Zavrieť kompas"><svg class="icon"><use href="#i-close"/></svg></button>
+  </div>
+  <div id="compass-me" class="compass-me" aria-hidden="true">
+    <svg viewBox="-60 -90 120 100"><path d="M0 0L-48 -78A92 92 0 0 1 48 -78Z"/><circle r="8"/></svg>
+  </div>
+  <div id="compass-card" class="glass compass-card" aria-live="polite">
+    <small class="compass-label">Pred tebou</small>
+    <b id="compass-ahead"></b>
+    <p id="compass-text"></p>
+    <div class="compass-ray"><span id="compass-from">ty</span><div id="compass-bar"></div><span id="compass-end"></span></div>
+    <div class="compass-foot"><small>Orientačné. NOTAM appka nepozná. <span id="compass-credit"></span></small>
+      <button class="icon-button" data-act="compass-far" aria-label="Oddialiť">−</button>
+      <button class="icon-button" data-act="compass-near" aria-label="Priblížiť">+</button></div>
+  </div>
+</div>
 
 <div class="tools">
   <button id="zones-button" class="glass zones-all" data-act="zones-all" aria-label="Úradné zóny pre drony">ZÓNY</button>
@@ -133,6 +162,7 @@
 <script src="preflight.js"></script>
 <script src="zones.js"></script>
 <script src="app.js"></script>
+<script src="compass.js"></script>
 <script src="pilot.js"></script>
 </body>
 </html>

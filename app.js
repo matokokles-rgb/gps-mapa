@@ -233,7 +233,7 @@ const coordsRow = (lat, lon, big) => {
     + `<button class="icon-button" data-act="copy" data-text="${text}" aria-label="Kopírovať súradnice">${icon("copy")}</button></div>`;
 };
 
-const APP_VERSION = "3.0";        // rovnake cislo ako v sw.js
+const APP_VERSION = "3.1";        // rovnake cislo ako v sw.js
 document.querySelectorAll("[data-version]").forEach((box) => { box.textContent = `verzia ${APP_VERSION}`; });
 
 /* Tlacidlo pripnute na karte miesta (neodroluje sa): radius dronu presne z tychto suradnic. */
@@ -887,7 +887,9 @@ function drawFlight() {
   droneGroup.clearLayers();
   const chip = $("#drone-chip");
   chip.hidden = !flight;
+  $("#compass-button").hidden = !flight;
   if (!flight) {
+    Compass.stop();
     Zones.clear();
     return;
   }
@@ -1422,6 +1424,10 @@ document.body.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-act]");
   if (!button) return;
   const action = button.dataset.act;
+  if (action === "compass") Compass.start();      // musi byt hned po tuknuti, inak sa iPhone neopyta na senzor
+  if (action === "compass-close") Compass.stop();
+  if (action === "compass-near") Compass.zoom(1);
+  if (action === "compass-far") Compass.zoom(-1);
   if (action === "close") closeSheet();
   if (action === "sights") toggleSights();
   if (action === "sights-retry") reloadSights();

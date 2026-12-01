@@ -17,10 +17,19 @@ Webová appka (PWA) bez servera a bez zostavovania: čisté HTML, CSS a JavaScri
 | `zones.js` | farebná mapa v kruhu doletu a vrstva ZÓNY |
 | `preflight.js` | počasie, Kp, doklady, objekty z Overpass, otázka pre AI a čítanie odpovede |
 | `pilot.js` | sprievodca „Prelet dronom“ |
+| `compass.js` | kompas: otáčanie mapy podľa mobilu a zóna pred pilotom |
 | `tools/zony.py` | prevod úradného KML (ZIP) na `zony_sk.json` |
 | `.github/workflows/zony.yml` | denné spustenie prevodníka |
 | `manifest.webmanifest`, `icon-*.png` | názov a ikona na ploche |
 | `..\balik.py`, `..\BALIK_PRE_IPHONE.bat` | export oblasti z `data\mapa\<KOD>.sqlite` |
+
+## Kompas (`compass.js`)
+
+Mapa sa v režime kompasu zväčší na štvorec okolo bodu otáčania a otáča sa cez CSS `transform`; ťukanie a posúvanie
+sú vtedy vypnuté. Smer: na iPhone `webkitCompassHeading` (po `DeviceOrientationEvent.requestPermission()` priamo po
+ťuknutí), inde `deviceorientationabsolute`; pripočíta sa natočenie displeja. Magnetická deklinácia sa neopravuje.
+Čo leží pred pilotom, zisťuje `Zones.ahead()`: celý kruh nakreslí do obrázka tými istými pravidlami ako mapu
+a prečíta farby na priamke daným smerom.
 
 ## Formát balíka `.gpsbalik`
 `GPSBALIK1\n`, 4 bajty dĺžka hlavičky (little endian), hlavička JSON (`format`, `name`, `center`,

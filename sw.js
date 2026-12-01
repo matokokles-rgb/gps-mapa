@@ -2,15 +2,15 @@
 // Po kazdej uprave suborov appky treba zvysit cislo vo VERSION aj APP_VERSION v app.js a prepisat NOTES.
 "use strict";
 
-const VERSION = "gps-mapa-3.0";
+const VERSION = "gps-mapa-3.1";
 const NOTES = [                    // text pre okno s upozornenim na tuto verziu
-  "Mapa pre drony má tri farby: zelená = povolené za bežných pravidiel, oranžová = neisté, červená = zákaz alebo len s povolením.",
-  "Appka používa úradné zóny Dopravného úradu SR a posudzuje aj plánovanú výšku (napríklad do 30 m v CTR).",
-  "Nové tlačidlo ZÓNY ukáže všetky úradné zóny na Slovensku, aj bez signálu.",
+  "Nový kompas: po vyznačení doletu ťukni vľavo dole na Kompas. Mapa sa točí podľa mobilu.",
+  "Dole vidíš, aká zóna je pred tebou a ako ďaleko.",
+  "Pri prvom zapnutí povoľ Pohyb a orientáciu.",
 ];
 const FILES = [
   "./", "index.html", "app.css", "app.js", "types.js", "data.js", "lookup.js", "draw.js", "sights.js", "drones.js",
-  "airspace.js", "preflight.js", "zones.js", "pilot.js", "zony_sk.json",
+  "airspace.js", "preflight.js", "zones.js", "pilot.js", "compass.js", "zony_sk.json",
   "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png",
   "vendor/leaflet.js", "vendor/leaflet.css",
 ];
