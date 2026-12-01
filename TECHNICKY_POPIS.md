@@ -12,6 +12,13 @@ Webová appka (PWA) bez servera a bez zostavovania: čisté HTML, CSS a JavaScri
 | `draw.js` | offline mapa (canvas dlaždice), popisy, zvýraznenie objektu |
 | `types.js` | slovenské názvy druhov objektov, vygenerované z `..\objekty.py` |
 | `sw.js` | uloženie súborov appky na použitie bez signálu |
+| `drones.js` | údaje o dronoch |
+| `airspace.js` | úradné zóny, pravidlá troch farieb, verdikt, štátna hranica (bez kreslenia) |
+| `zones.js` | farebná mapa v kruhu doletu a vrstva ZÓNY |
+| `preflight.js` | počasie, Kp, doklady, objekty z Overpass, otázka pre AI a čítanie odpovede |
+| `pilot.js` | sprievodca „Prelet dronom“ |
+| `tools/zony.py` | prevod úradného KML (ZIP) na `zony_sk.json` |
+| `.github/workflows/zony.yml` | denné spustenie prevodníka |
 | `manifest.webmanifest`, `icon-*.png` | názov a ikona na ploche |
 | `..\balik.py`, `..\BALIK_PRE_IPHONE.bat` | export oblasti z `data\mapa\<KOD>.sqlite` |
 
@@ -44,6 +51,17 @@ Rozbaľovanie používa `DecompressionStream` (iOS 16.4+).
 ## Režim bez signálu
 `sw.js` uloží súbory appky a podáva ich z cache. **Po každej úprave zvýš `VERSION`** v `sw.js`.
 Dlaždice OSM a satelitu sa zámerne neukladajú.
+
+## Farby pre drony
+- Zdroj zón: `zony_sk.json` `{source, sourceDate, checked, zones:[{id, name, ban, kind, text, valid,
+  low, high, height, box, shapes}]}`. `checked` je čas posledného overenia; po 7 dňoch nie je zelená.
+- Zóna sa netýka letu, keď jej spodná hranica `low` ≥ plánovaná výška. Platnosť `range` sa porovnáva
+  s oknom štart + 3 h, `hours` a `unknown` sú oranžové. Do 50 m za hranicou zóny je oranžová.
+- Objekty z mapy hodnotí `Airspace.rate` podľa podkategórie (neznáma = najprísnejší odstup).
+  Červená z mapy je iba zástavba do 150 m v A3.
+- Zelená na mape: stvorčeky spojené so štartom bez prekročenia štátnej hranice (pás 500 m),
+  s načítanou dlaždicou; štát overuje Overpass (`is_in`).
+- `sw.js` berie `zony_sk.json` najprv zo siete, bez signálu z cache.
 
 ## Známe obmedzenia
 - Neotestované.

@@ -1,49 +1,54 @@
-// Farebny dolet drona: zelena, oranzova a cervena vnutri kruhu akcneho radiusu.
-// Cita mapove dlazdice (OpenFreeMap), zoznam letisk a z Overpass elektricke vedenia a vaznice.
-// Iba radi. Zelena znamena len to, ze appka v udajoch nenasla prekazku.
+// Farebna mapa: zelena, oranzova a cervena vnutri kruhu akcneho radiusu a vrstva vsetkych uradnych zon.
+// Cita uradne zony (airspace.js), mapove dlazdice (OpenFreeMap) a z Overpass letiska, vaznice a stat.
+// Iba radi. Zelena sa kresli iba tam, kde su vsetky udaje nacitane a overene; vsetko ostatne je oranzove.
 "use strict";
 
 const Zones = (() => {
   const GREEN = "#12d65a";
   const ORANGE = "#ff9500";
   const RED = "#ff1744";
-  const GREY = "#7d8894";
-  const LAYERS = { landuse: [3], landcover: [3], park: [3], building: [3], transportation: [2], aeroway: [2, 3] };
+  const LAYERS = { landuse: [3], landcover: [3], park: [3], building: [3], aeroway: [2, 3], boundary: [2] };
+  // obytne, priemyselne, obchodne a rekreacne uzemia (odstup 150 m v A3)
   const BUILT = new Set(["residential", "commercial", "industrial", "retail", "garages", "school", "university",
-    "college", "kindergarten", "hospital", "cemetery", "stadium", "pitch", "playground", "track", "theme_park",
-    "zoo", "railway", "bus_station", "quarry", "dam"]);
+    "college", "kindergarten", "hospital", "stadium", "pitch", "playground", "track", "theme_park", "zoo",
+    "bus_station", "quarry"]);
   const PEOPLE = new Set(["park", "garden", "allotments", "golf_course", "recreation_ground", "village_green"]);
   const SERVERS = ["https://overpass.private.coffee/api/interpreter", "https://overpass-api.de/api/interpreter"];
   const MOST_TILES = 48;
-  // skupina: [farba, odstup v metroch okolo objektu]; poradie urcuje, co prekryje co (cervena je posledna)
-  const STYLE = {
-    park: [ORANGE, 0], built: [ORANGE, 30], road: [ORANGE, 40], highway: [ORANGE, 60], power: [ORANGE, 60],
-    reserve: [RED, 0], military: [RED, 100], air: [RED, 300], prison: [RED, 150],
-  };
 
   let layer = null;
+  let overview = null;                // vrstva vsetkych uradnych zon
   let area = null;                    // prave zobrazeny kruh a jeho udaje
   let notify = () => {};
 
   const round = (n) => Math.round(n * 1e5) / 1e5;
   const radians = (n) => n * Math.PI / 180;
 
+  /* [farba, odstup v metroch] podla skupiny a podkategorie; null = nekresli sa. */
+  function style(name, sub) {
+    if (name === "built") {
+      if (sub === "A3") return [RED, 150];
+      return sub ? null : [ORANGE, 150];
+    }
+    if (name === "house") return sub === "A3" || !sub ? [ORANGE, 150] : null;
+    const orange = { reserve: 0, military: 100, air: 100, airfield: 5500, heliport: 500, prison: 150,
+      border: Airspace.BORDER };
+    return name in orange ? [ORANGE, orange[name]] : null;
+  }
+
   /* Do ktorej skupiny patri prvok z dlazdice; "" = nezaujima nas. */
-  function group({ layer: name, className, subclass }) {
+  function group({ layer: name, className, subclass, level, maritime }) {
     const kind = String(className || "");
-    if (name === "building") return "built";
+    if (name === "building") return "house";
     if (name === "aeroway") return "air";
+    if (name === "boundary") return Number(level) === 2 && !Number(maritime) ? "border" : "";
     if (name === "landcover") return PEOPLE.has(subclass) ? "built" : "";
     if (name === "landuse") {
       if (kind === "military") return "military";
       return BUILT.has(kind) ? "built" : "";
     }
-    if (name === "transportation") {
-      if (kind === "motorway" || kind === "trunk") return "highway";
-      return kind === "primary" || kind === "secondary" || kind === "rail" ? "road" : "";
-    }
     if (/vodohosp|vodn|water|hygien/i.test(kind)) return "";            // ochrana vod sa letu netyka
-    return /national_park|nature_reserve|rezerv|n[aá]rodn|pamiatk/i.test(kind) ? "reserve" : "park";
+    return "reserve";
   }
 
   /* Z dlazdice ostane iba to, co sa kresli. Toto sa uklada v telefone. */
@@ -51,21 +56,23 @@ const Zones = (() => {
     return features.flatMap((f) => {
       const g = group(f);
       if (!g) return [];
-      return [{ g, open: f.layer === "transportation",
+      return [{ g, open: f.layer === "boundary",
         l: f.lines.map((line) => line.map(([lat, lon]) => [round(lat), round(lon)])) }];
     });
   }
 
-  /* Elektricke vedenia a vaznice z Overpass. */
-  function wires(elements) {
+  /* Letiska, heliporty a vaznice z Overpass. */
+  function objects(elements) {
     return elements.flatMap((e) => {
-      const prison = Boolean(e.tags) && e.tags.amenity === "prison";
+      const tags = e.tags || {};
+      if (e.type === "area") return [];
+      const g = tags.amenity === "prison" ? "prison" : tags.aeroway === "aerodrome" ? "airfield" : "heliport";
       let parts;
       if (e.type === "node") parts = [[e]];
       else if (e.type === "way") parts = [e.geometry || []];
       else parts = (e.members || []).map((m) => m.geometry || []);
       const l = parts.map((p) => p.filter(Boolean).map((q) => [round(q.lat), round(q.lon)])).filter((p) => p.length);
-      return l.length ? [{ g: prison ? "prison" : "power", open: !prison, l }] : [];
+      return l.length ? [{ g, open: false, code: tags.icao || "", l }] : [];
     });
   }
 
@@ -96,6 +103,23 @@ const Zones = (() => {
     });
   }
 
+  /* Smie sa v tomto kruhu vobec ukazat zelena? */
+  const trusted = () => area.country === "SK" && Airspace.status().ok;
+
+  /* Prepocita, ktore casti kruhu su na nasej strane hranice a maju nacitanu mapu. */
+  function connect() {
+    if (!area || !trusted()) {
+      if (area) area.reach = null;
+      return;
+    }
+    const size = 2 ** area.zoom;
+    const done = new Set(area.tiles.filter((t) => t.data).map((t) => `${t.x}/${t.y}`));
+    const known = (lat, lon) => done.has(`${Math.floor((lon + 180) / 360 * size)}/`
+      + `${Math.floor((1 - Math.asinh(Math.tan(radians(lat))) / Math.PI) / 2 * size)}`);
+    const borders = area.tiles.flatMap((t) => (t.data || []).filter((i) => i.g === "border").flatMap((i) => i.l));
+    area.reach = Airspace.reach(area.lat, area.lon, area.radius, borders, known);
+  }
+
   /* Nakresli jednu dlazdicu farebnej vrstvy. */
   function paint(canvas) {
     const ctx = canvas.getContext("2d");
@@ -119,65 +143,114 @@ const Zones = (() => {
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, 2 * Math.PI);
     ctx.clip();
-    ctx.fillStyle = GREY;                       // neoverene
+    ctx.fillStyle = Airspace.height(area.height) > Airspace.OPEN_MAX ? RED : ORANGE;
     ctx.fillRect(0, 0, 256, 256);
-    ctx.fillStyle = GREEN;                      // zelena iba tam, kde sa mapa nacitala
-    const done = area.tiles.filter((t) => t.data);
-    const own = 2 ** area.zoom;
-    done.forEach((t) => {
-      const left = px(lonOf(t.x, own));
-      const top = py(latOf(t.y, own));
-      const right = px(lonOf(t.x + 1, own));
-      const bottom = py(latOf(t.y + 1, own));
-      ctx.fillRect(left - 0.5, top - 0.5, right - left + 1, bottom - top + 1);
-    });
+    if (Airspace.height(area.height) > Airspace.OPEN_MAX) {
+      ctx.restore();
+      return;
+    }
+    if (area.reach) {                           // zelena iba na overenych stvorcekoch, po riadkoch
+      const { n, south, west, stepLat, stepLon, open } = area.reach;
+      ctx.fillStyle = GREEN;
+      for (let row = 0; row < n; row++) {
+        const top = py(south + (row + 1) * stepLat);
+        const bottom = py(south + row * stepLat);
+        if (bottom < 0 || top > 256) continue;
+        for (let from = 0; from < n; from++) {
+          if (!open[row * n + from]) continue;
+          let to = from;
+          while (to + 1 < n && open[row * n + to + 1]) to++;
+          const left = px(west + from * stepLon);
+          ctx.fillRect(left, top - 0.3, px(west + (to + 1) * stepLon) - left, bottom - top + 0.6);
+          from = to;
+        }
+      }
+    }
 
-    // co lezi blizsie nez 350 m od dlazdice, moze do nej svojim odstupom zasahovat
-    const high = 350 / 110540;
-    const wide = 350 / (111320 * Math.cos(radians(area.lat)));
-    const south = latOf(y + 1, size) - high;
-    const north = latOf(y, size) + high;
-    const west = lonOf(x, size) - wide;
-    const east = lonOf(x + 1, size) + wide;
+    const south = latOf(y + 1, size);
+    const north = latOf(y, size);
+    const west = lonOf(x, size);
+    const east = lonOf(x + 1, size);
+    // lezi obdlznik (aj so svojim odstupom v metroch) v tejto dlazdici?
+    const visible = (box, metres) => {
+      const high = metres / 110540;
+      const wide = metres / (111320 * Math.cos(radians(area.lat)));
+      return !(box[2] < south - high || box[0] > north + high || box[3] < west - wide || box[1] > east + wide);
+    };
+    const trace = (path, line) => {
+      path.moveTo(px(line[0][1]), py(line[0][0]));
+      if (line.length === 1) path.lineTo(px(line[0][1]) + 0.01, py(line[0][0]));
+      else for (let i = 1; i < line.length; i++) path.lineTo(px(line[i][1]), py(line[i][0]));
+    };
     const surfaces = {};
     const strokes = {};
     const add = (item) => {
-      const [minLat, minLon, maxLat, maxLon] = item.box;
-      if (maxLat < south || minLat > north || maxLon < west || minLon > east) return;
+      const rule = style(item.g, area.sub);
+      if (!rule || !visible(item.box, rule[1] + 30)) return;
+      // letiska zo zoznamu uz pokryvaju uradne zony
+      if (item.g === "airfield" && Airspace.zones().length && Preflight.AIRPORTS.some((a) => a.code === item.code)) {
+        return;
+      }
       item.l.forEach((line) => {
         const first = line[0];
         const last = line[line.length - 1];
         const closed = !item.open && line.length > 3 && first[0] === last[0] && first[1] === last[1];
         const target = closed ? surfaces : strokes;
-        const path = target[item.g] || (target[item.g] = new Path2D());
-        path.moveTo(px(first[1]), py(first[0]));
-        if (line.length === 1) path.lineTo(px(first[1]) + 0.01, py(first[0]));
-        else for (let i = 1; i < line.length; i++) path.lineTo(px(line[i][1]), py(line[i][0]));
+        trace(target[item.g] || (target[item.g] = new Path2D()), line);
       });
     };
-    done.forEach((t) => t.data.forEach(add));
+    area.tiles.forEach((t) => (t.data || []).forEach(add));
     (area.extra || []).forEach(add);
 
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    Object.entries(STYLE).forEach(([name, [color, buffer]]) => {
-      const keep = name === "built" ? area.keep : buffer;
-      ctx.fillStyle = color;
-      ctx.strokeStyle = color;
-      if (surfaces[name]) {
-        ctx.fill(surfaces[name]);
-        if (keep) {
-          ctx.lineWidth = 2 * keep * perMetre;
-          ctx.stroke(surfaces[name]);
+    const draw = (color) => {
+      const names = new Set([...Object.keys(surfaces), ...Object.keys(strokes)]);
+      names.forEach((name) => {
+        const [own, keep] = style(name, area.sub);
+        if (own !== color) return;
+        ctx.fillStyle = color;
+        ctx.strokeStyle = color;
+        if (surfaces[name]) {
+          ctx.fill(surfaces[name]);
+          if (keep) {
+            ctx.lineWidth = 2 * keep * perMetre;
+            ctx.stroke(surfaces[name]);
+          }
         }
-      }
-      if (strokes[name]) {
-        ctx.lineWidth = Math.max(2, 2 * (keep || 20) * perMetre);
-        ctx.stroke(strokes[name]);
-      }
+        if (strokes[name]) {
+          ctx.lineWidth = Math.max(2, 2 * (keep || 20) * perMetre);
+          ctx.stroke(strokes[name]);
+        }
+      });
+    };
+
+    const official = Airspace.zones().flatMap((zone) => {
+      const color = visible(zone.box, 100) ? Airspace.active(zone, area) : "";
+      if (!color) return [];
+      const paths = zone.shapes.map((rings) => {
+        const path = new Path2D();
+        rings.forEach((ring) => { trace(path, ring); path.closePath(); });
+        return path;
+      });
+      return [{ color, paths }];
     });
-    ctx.fillStyle = RED;                        // pasma letisk platia aj bez mapovych dlazdic
+    const fill = (color) => {
+      ctx.fillStyle = color === "red" ? RED : ORANGE;
+      official.filter((o) => o.color === color).forEach((o) => o.paths.forEach((p) => ctx.fill(p, "evenodd")));
+    };
+
+    draw(ORANGE);
+    ctx.strokeStyle = ORANGE;                   // pas tesne za hranicou uradnej zony
+    ctx.lineWidth = Math.max(2, 100 * perMetre);
+    official.forEach((o) => o.paths.forEach((p) => ctx.stroke(p)));
+    fill("orange");
+    draw(RED);
+    fill("red");
+    // bez uradnych zon aspon pasma letisk zo zoznamu
+    ctx.fillStyle = RED;
     area.airports.forEach((a) => {
+      if (Airspace.zones().length) return;
       ctx.beginPath();
       ctx.arc(px(a.lon), py(a.lat), a.circle * perMetre, 0, 2 * Math.PI);
       ctx.fill();
@@ -186,19 +259,29 @@ const Zones = (() => {
   }
 
   function repaint() {
+    connect();
     if (layer && layer.getContainer()) layer.getContainer().querySelectorAll("canvas").forEach((c) => paint(c));
   }
 
   function report() {
     if (!area) return;
+    const status = Airspace.status();
+    const start = Airspace.at(area.lat, area.lon, area);
+    area.airports.filter((a) => a.inside && !Airspace.zones().length)
+      .forEach((a) => start.push({ color: "red", zone: { id: a.title, ban: false } }));
     notify({
       loading: area.loading,
       done: area.tiles.filter((t) => t.data).length,
       total: area.tiles.length,
       failed: area.tiles.filter((t) => t.failed).length,
       extra: area.extraState,
+      country: area.country,
       rough: area.zoom < 13,
-      airport: area.airports.some((a) => a.inside),
+      border: area.tiles.some((t) => (t.data || []).some((i) => i.g === "border")),
+      status,
+      start,
+      sub: area.sub,
+      height: Airspace.height(area.height),
     });
   }
 
@@ -206,23 +289,27 @@ const Zones = (() => {
     current.extraState = "busy";
     const at = `${current.lat.toFixed(5)},${current.lon.toFixed(5)}`;
     const metres = Math.round(current.radius);
-    const around = `(around:${metres},${at})`;
-    const data = `[out:json][timeout:20];(way${around}[power=line];nwr${around}[amenity=prison];);out geom;`;
+    const around = (more) => `(around:${metres + more},${at})`;
+    const data = `[out:json][timeout:20];(nwr${around(5500)}[aeroway=aerodrome];`
+      + `nwr${around(500)}[aeroway~"^(heliport|helipad)$"];nwr${around(150)}[amenity=prison];);out geom;`
+      + `is_in(${at})->.a;area.a["ISO3166-1"="SK"];out ids;`;
     try {
-      const items = await Store.cached(`zonx:${at}:${metres}`, async () => {
+      const found = await Store.cached(`zon2x:${at}:${metres}`, async () => {
         let failure;
         for (const server of SERVERS) {
           try {
             const answer = await Lookup.getJson(`${server}?${new URLSearchParams({ data })}`, 25000);
             if (answer.remark) throw new Error("server je preťažený");
-            return wires(answer.elements || []);
+            const elements = answer.elements || [];
+            return { country: elements.some((e) => e.type === "area") ? "SK" : "other", items: objects(elements) };
           } catch (error) {
             failure = error;
           }
         }
         throw failure;
       });
-      current.extra = boxed(items);
+      current.extra = boxed(found.items);
+      current.country = found.country;
       current.extraState = "ok";
     } catch (error) {
       current.extraState = "failed";
@@ -238,13 +325,18 @@ const Zones = (() => {
     const queue = current.tiles.filter((t) => !t.data);
     queue.forEach((t) => { t.failed = false; });
     if (!current.extra && current.extraState !== "busy") loadExtra(current);
+    Airspace.load().then(() => {
+      if (area !== current) return;
+      repaint();
+      report();
+    });
     report();
     let count = 0;
     const worker = async () => {
       while (queue.length && area === current) {
         const t = queue.shift();
         try {
-          t.data = boxed(await Lookup.loadTile("zon1", t.x, t.y, LAYERS, compact, current.zoom));
+          t.data = boxed(await Lookup.loadTile("zon2", t.x, t.y, LAYERS, compact, current.zoom));
         } catch (error) {
           t.failed = true;
         }
@@ -260,12 +352,15 @@ const Zones = (() => {
     report();
   }
 
+  function pane(map) {
+    if (map.getPane("zones")) return;
+    const box = map.createPane("zones");        // nad podkladom, pod ciarami a znackami
+    box.style.zIndex = 350;
+    box.style.pointerEvents = "none";
+  }
+
   function create(map) {
-    if (!map.getPane("zones")) {
-      const pane = map.createPane("zones");     // nad podkladom, pod ciarami a znackami
-      pane.style.zIndex = 350;
-      pane.style.pointerEvents = "none";
-    }
+    pane(map);
     const Colors = L.GridLayer.extend({
       createTile(coords) {
         const canvas = document.createElement("canvas");
@@ -279,32 +374,39 @@ const Zones = (() => {
       .addTo(map);
   }
 
-  /* flight = {lat, lon, radius}; keep = odstup od zastavby v metroch; onChange dostane stav kontroly. */
-  function show(map, flight, keep, onChange) {
+  /* flight = {lat, lon, radius}; options = {sub, height, from}; onChange dostane stav kontroly. */
+  function show(map, flight, options, onChange) {
     notify = onChange;
     const { lat, lon, radius } = flight;
-    const key = [lat.toFixed(5), lon.toFixed(5), Math.round(radius), keep].join(",");
+    const key = [lat.toFixed(5), lon.toFixed(5), Math.round(radius)].join(",");
     if (!layer) create(map);
-    if (area && area.key === key) {
+    if (area && area.key === key) {             // to iste miesto: staci prekreslit pre novu vysku a dron
+      Object.assign(area, options);
+      repaint();
       report();
       return;
     }
     // co najpodrobnejsie dlazdice, ale nie viac nez MOST_TILES
+    // dlazdice sa beru aj kusok za kruhom, aby bolo vidno hranicu, ktora do pasu pri nom zasahuje
+    const reach = radius + Airspace.BORDER;
     let zoom = 14;
-    let numbers = tilesIn(lat, lon, radius, zoom);
+    let numbers = tilesIn(lat, lon, reach, zoom);
     while (numbers.length > MOST_TILES && zoom > 10) {
       zoom -= 1;
-      numbers = tilesIn(lat, lon, radius, zoom);
+      numbers = tilesIn(lat, lon, reach, zoom);
     }
-    area = { key, lat, lon, radius, keep, zoom, extra: null, extraState: "", loading: true,
-      airports: Preflight.airports(lat, lon, radius),
+    area = { key, lat, lon, radius, ...options, zoom, extra: null, extraState: "", country: "", reach: null,
+      loading: true, airports: Preflight.airports(lat, lon, radius),
       tiles: numbers.map(([x, y]) => ({ x, y, data: null, failed: false })) };
     repaint();
     load(area);
   }
 
   function retry() {
-    if (area && !area.loading) load(area);
+    if (area && !area.loading) {
+      Airspace.load(true);
+      load(area);
+    }
   }
 
   function clear() {
@@ -313,5 +415,41 @@ const Zones = (() => {
     layer = null;
   }
 
-  return { show, retry, clear };
+  /* Vsetky uradne zony na celom Slovensku. Funguje aj bez signalu, ked su zony ulozene.
+     Vrati text pre pouzivatela; druhe zavolanie vrstvu skryje. */
+  async function toggleAll(map, options) {
+    if (overview) {
+      overview.remove();
+      overview = null;
+      return { on: false, text: "Úradné zóny sú skryté." };
+    }
+    await Airspace.load();
+    if (!Airspace.zones().length) return { on: false, text: Airspace.status().text };
+    if (overview) return { on: true, text: "" };
+    pane(map);
+    const renderer = L.canvas({ pane: "zones", padding: .3 });
+    overview = L.layerGroup();
+    Airspace.zones().map((zone) => ({ zone, color: Airspace.active(zone, options) })).filter((z) => z.color)
+      .sort((a, b) => Number(a.color === "red") - Number(b.color === "red"))
+      .forEach(({ zone, color }) => {
+        const paint_ = color === "red" ? RED : ORANGE;
+        zone.shapes.forEach((rings) => {
+          L.polygon(rings, { renderer, color: paint_, weight: 1.5, fillColor: paint_, fillOpacity: .22,
+            interactive: false }).addTo(overview);
+        });
+      });
+    overview.addTo(map);
+    return { on: true, text: `Úradné zóny do ${Airspace.height(options.height)} m. Nezafarbené miesto ešte nie je `
+      + `zelené. ${Airspace.status().text}` };
+  }
+
+  /* Po zmene vysky prekresli vrstvu vsetkych zon, ak je zapnuta. */
+  function refreshAll(map, options) {
+    if (!overview) return;
+    overview.remove();
+    overview = null;
+    toggleAll(map, options);
+  }
+
+  return { show, retry, clear, toggleAll, refreshAll };
 })();

@@ -59,6 +59,28 @@ Pri hraniciach (napríklad Soča blízko Talianska) obsahuje balík len krajiny,
   zavri ho krížikom.
 - Hore: mapa **Offline** (z balíka), **OSM** a **Satelit** (obe potrebujú signál).
 
+## Prelet dronom – tri farby (od verzie 3.0)
+| Farba | Význam |
+|---|---|
+| **zelená** | povolené za bežných pravidiel (do zadanej výšky) |
+| **oranžová** | appka si nie je istá: over to alebo sa opýtaj AI cez appku |
+| **červená** | zákaz, alebo let len s povolením |
+
+- Farby sa kreslia v kruhu akčného rádiusu. Tlačidlo **ZÓNY** ukáže úradné zóny na celom Slovensku.
+- Zelená sa ukáže iba vtedy, keď sú úradné zóny overené najviac pred 7 dňami, mapa okolia je načítaná
+  a miesto je na Slovensku ďalej od hranice.
+- Zmena výšky mení farby: napríklad v riadenom okrsku (CTR) mimo 5 km od letiska je do 30 m zelená.
+- AI môže farbu appky iba sprísniť, nikdy uvoľniť.
+- Appka nepozná NOTAM, nové dočasné zóny ani stupeň ochrany prírody. Zelená nie je povolenie úradu;
+  za let zodpovedá pilot.
+
+### Aktualizácia úradných zón
+Zóny sa berú zo súboru KML Dopravného úradu (letectvo.nsat.sk). Prevedie ich `tools/zony.py` do
+`zony_sk.json`. Na GitHube to má každý deň urobiť úloha `.github/workflows/zony.yml` (záložka
+**Actions** → **Uradne zony pre drony** → **Run workflow** ju spustí ručne). Ak zlyhá, po 7 dňoch
+appka prestane ukazovať zelenú. V PC sa dá spustiť aj ručne: `python tools/zony.py` a nahrať nový
+`zony_sk.json`.
+
 ## Bez signálu
 | Funguje | Nefunguje |
 |---|---|

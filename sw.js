@@ -2,15 +2,15 @@
 // Po kazdej uprave suborov appky treba zvysit cislo vo VERSION aj APP_VERSION v app.js a prepisat NOTES.
 "use strict";
 
-const VERSION = "gps-mapa-2.9";
+const VERSION = "gps-mapa-3.0";
 const NOTES = [                    // text pre okno s upozornenim na tuto verziu
-  "Keď priamo na bode voda nie je, ukáže sa Voda v okolí do 500 m s názvami a vyznačením v mape.",
-  "Číslo verzie vidíš na úvodnej obrazovke aj vpravo hore pod menom.",
-  "Appka pri spustení sama overí, či je novšia verzia, stiahne ju a upozorní ťa.",
+  "Mapa pre drony má tri farby: zelená = povolené za bežných pravidiel, oranžová = neisté, červená = zákaz alebo len s povolením.",
+  "Appka používa úradné zóny Dopravného úradu SR a posudzuje aj plánovanú výšku (napríklad do 30 m v CTR).",
+  "Nové tlačidlo ZÓNY ukáže všetky úradné zóny na Slovensku, aj bez signálu.",
 ];
 const FILES = [
   "./", "index.html", "app.css", "app.js", "types.js", "data.js", "lookup.js", "draw.js", "sights.js", "drones.js",
-  "preflight.js", "zones.js", "pilot.js",
+  "airspace.js", "preflight.js", "zones.js", "pilot.js", "zony_sk.json",
   "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png",
   "vendor/leaflet.js", "vendor/leaflet.css",
 ];
@@ -49,7 +49,26 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
+  if (new URL(request.url).pathname.endsWith("/zony_sk.json")) {
+    event.respondWith(freshFirst(request));
+    return;
+  }
   event.respondWith(caches.open(VERSION)
     .then((cache) => cache.match(request, { ignoreSearch: true }))
     .then((saved) => saved || fetch(request)));
 });
+
+/* Uradne zony sa menia casto: najprv zo siete, bez signalu posledne ulozene. */
+async function freshFirst(request) {
+  const cache = await caches.open(VERSION);
+  try {
+    const response = await fetch(request.url, { cache: "no-cache", signal: AbortSignal.timeout(8000) });
+    if (!response.ok) throw new Error(`chyba ${response.status}`);
+    await cache.put("zony_sk.json", response.clone());
+    return response;
+  } catch (error) {
+    const saved = await cache.match("zony_sk.json");
+    if (saved) return saved;
+    throw error;
+  }
+}

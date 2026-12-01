@@ -628,7 +628,10 @@ const Lookup = (() => {
       const keys = all(3).map((k) => text.decode(k));
       const values = all(4).map((v) => {
         const entry = fields(v)[0];
-        return entry && entry[0] === 1 ? text.decode(entry[1]) : entry && entry[1];
+        if (!entry) return entry;
+        if (entry[0] === 1) return text.decode(entry[1]);
+        // cele cislo so znamienkom (pole 6) je zakodovane "cik-cak": 2 sa ulozi ako 4
+        return entry[0] === 6 ? (entry[1] % 2 ? -(entry[1] + 1) / 2 : entry[1] / 2) : entry[1];
       });
       const extent = all(5)[0] || 4096;
       const point = (x, y) => [
@@ -664,7 +667,8 @@ const Lookup = (() => {
           }
         }
         found.push({ layer: name, className: properties.class, subclass: properties.subclass,
-          name: properties["name:sk"] || properties.name || null, lines });
+          name: properties["name:sk"] || properties.name || null, level: properties.admin_level,
+          maritime: properties.maritime, lines });
       });
     });
     return found;

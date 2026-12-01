@@ -1,5 +1,5 @@
 // Kontrola pred letom: pocasie, rizikove miesta v okoli, doklady pilota, otazka pre AI a citanie jej odpovede.
-// Iba radi. Nic nepovoluje a nic nezakazuje; rozhodnutie je vzdy na pilotovi.
+// Iba radi; rozhodnutie je vzdy na pilotovi. Zony a farby riesi airspace.js.
 "use strict";
 
 const Preflight = (() => {
@@ -184,24 +184,19 @@ const Preflight = (() => {
   /* ---------- rizikove miesta z OpenStreetMap ---------- */
   const OVERPASS = ["https://overpass.private.coffee/api/interpreter", "https://overpass-api.de/api/interpreter"];
 
+  // iba dolezite objekty; farbu im podla vzdialenosti a podkategorie prideli Airspace.rate
   // typ: [nazov, rada, kolko najblizsich vypisat]
   const TYPES = {
     airfield: ["Letisko alebo letisková plocha", "Lietadlá v malej výške. Over ATZ a dohodu s prevádzkovateľom.", 4],
     heliport: ["Heliport", "Vrtuľníky môžu priletieť nízko a bez varovania. Pri priblížení okamžite klesaj a pristaň.", 4],
     military: ["Vojenský objekt alebo priestor", "Prelet a snímanie bývajú zakázané. Over zóny MO SR.", 4],
     protected: ["Chránené územie", "Over stupeň ochrany; nízky let môže vyžadovať súhlas ochrany prírody. Neruš zver.", 6],
-    water: ["Chránená vodohospodárska oblasť", "Pozor na pád batérie do vody; over miestne pravidlá.", 2],
-    cemetery: ["Cintorín", "Ľudia, pieta a súkromie. Neprelietavaj nad ľuďmi a nefilmuj smútiacich.", 3],
-    school: ["Škola alebo škôlka", "Deti, zhromaždenia a súkromie. Neprelietavaj.", 3],
-    hospital: ["Nemocnica", "Súkromie pacientov a možná prevádzka záchranných vrtuľníkov.", 2],
     prison: ["Väznica", "Prelet býva zakázaný. Nelietaj bez overenia.", 2],
     line: ["Elektrické vedenie", "Náraz do drôtu a rušenie kompasu. Drž veľký odstup.", 2],
-    energy: ["Energetický alebo priemyselný objekt", "Možná kritická infraštruktúra, zákazy a rušenie signálu.", 3],
     tower: ["Vysoká prekážka (stožiar, veža, komín)", "Nastav návrat domov nad jej výšku. Pri anténach rušenie signálu.", 3],
-    road: ["Frekventovaná cesta", "Pád drona môže spôsobiť nehodu. Neprelietavaj nízko.", 2],
-    rail: ["Železnica", "Trakčné vedenie a vlaky. Drž odstup.", 1],
     crowd: ["Štadión", "Let nad zhromaždením ľudí je zakázaný.", 2],
-    built: ["Zastavané alebo rekreačné územie", "Cudzí ľudia a súkromie. Skontroluj odstup pre svoju podkategóriu.", 1],
+    built: ["Zastavané alebo rekreačné územie", "Cudzí ľudia a súkromie. Dodrž odstup pre svoju podkategóriu.", 1],
+    house: ["Budova", "Over, či je obývaná. V A3 treba 150 m od obytných budov a areálov.", 1],
   };
 
   function typeOf(t) {
@@ -211,20 +206,15 @@ const Preflight = (() => {
       return "military";
     }
     if (t.boundary === "protected_area" || t.boundary === "national_park" || t.leisure === "nature_reserve") {
-      return t.protect_class === "12" ? "water" : "protected";
+      return t.protect_class === "12" ? "" : "protected";          // ochrana vod sa letu netyka
     }
-    if (t.landuse === "cemetery" || t.amenity === "grave_yard") return "cemetery";
-    if (/^(school|kindergarten|college|university)$/.test(t.amenity || "")) return "school";
-    if (t.amenity === "hospital") return "hospital";
     if (t.amenity === "prison") return "prison";
     if (t.power === "line") return "line";
-    if (t.power === "plant" || t.power === "substation" || t.man_made === "works") return "energy";
     if (/^(mast|tower|chimney|communications_tower)$/.test(t.man_made || "")) return "tower";
-    if (/^(motorway|trunk|primary)$/.test(t.highway || "")) return "road";
-    if (t.railway === "rail") return "rail";
     if (t.leisure === "stadium") return "crowd";
-    if (/^(residential|commercial|industrial|retail|recreation_ground)$/.test(t.landuse || "")) return "built";
-    return "";
+    if (/^(residential|commercial|industrial|retail|recreation_ground)$/.test(t.landuse || "")
+      || /^(park|pitch|playground|golf_course|sports_centre)$/.test(t.leisure || "")) return "built";
+    return t.building ? "house" : "";
   }
 
   function query(lat, lon, radius) {
@@ -239,21 +229,18 @@ const Preflight = (() => {
       + near(radius, '[military~"^(airfield|barracks|base|danger_area|range|training_area)$"]')
       + near(radius, '[boundary~"^(protected_area|national_park)$"]', "wr")
       + near(radius, "[leisure=nature_reserve]", "wr")
-      + near(2000, "[landuse=cemetery]") + near(2000, "[amenity=grave_yard]")
-      + near(1200, '[amenity~"^(school|kindergarten|college|university|hospital)$"]')
       + near(3000, "[amenity=prison]")
-      + near(1000, "[power=line]", "way")
-      + near(2000, "[power=plant]") + near(1500, '[power=substation][substation!="minor_distribution"]')
-      + near(2000, "[man_made=works]")
-      + near(800, '[man_made~"^(mast|tower|chimney|communications_tower)$"]')
-      + near(500, '[highway~"^(motorway|trunk|primary)$"]', "way")
-      + near(500, "[railway=rail]", "way")
+      + near(200, "[power=line]", "way")
+      + near(300, '[man_made~"^(mast|tower|chimney|communications_tower)$"]')
       + near(1000, "[leisure=stadium]")
       + near(150, '[landuse~"^(residential|commercial|industrial|retail|recreation_ground)$"]', "wr")
+      + near(150, '[leisure~"^(park|pitch|playground|golf_course|sports_centre)$"]', "wr")
+      + near(150, "[building]", "way")
+      + near(Airspace.BORDER, "[boundary=administrative][admin_level=2]", "way")
       + `);out geom(${box});`
-      + `is_in(${at})->.a;(area.a[landuse~"^(military|cemetery|residential|commercial|industrial|retail)$"];`
+      + `is_in(${at})->.a;(area.a[landuse~"^(military|residential|commercial|industrial|retail)$"];`
       + 'area.a[military];area.a[aeroway=aerodrome];area.a[boundary~"^(protected_area|national_park)$"];'
-      + "area.a[leisure=nature_reserve];);out tags;";
+      + 'area.a[leisure=nature_reserve];area.a["ISO3166-1"="SK"];);out tags;';
   }
 
   /* Ciary prvku; orezane body (null) ciaru rozdelia. */
@@ -298,9 +285,7 @@ const Preflight = (() => {
     }, null);
   }
 
-  const AREA_TYPES = ["airfield", "military", "protected", "water", "cemetery", "school", "hospital", "prison",
-    "energy", "crowd", "built"];
-  const HARD = ["military", "protected", "prison"];     // vnutri nich je to obmedzenie, nie iba upozornenie
+  const AREA_TYPES = ["airfield", "military", "protected", "prison", "crowd", "built", "house"];
 
   function fromElements(elements, lat, lon) {
     const found = [];
@@ -328,7 +313,7 @@ const Preflight = (() => {
     const counts = {};
     const seen = new Set();
     return found.sort((a, b) => a.metres - b.metres).filter((f) => {
-      // letisko zo zoznamu hore sa nevypisuje druhy raz
+      // letisko zo zoznamu hore pokryvaju uradne zony alebo nahradny zoznam
       if ((f.type === "airfield" || f.type === "heliport")
         && AIRPORTS.some((a) => a.code === f.code || Lookup.distance(a.lat, a.lon, f.lat, f.lon) < 1500)) return false;
       const key = `${f.type}|${f.name}`;
@@ -338,9 +323,7 @@ const Preflight = (() => {
       return counts[f.type] <= TYPES[f.type][2];
     }).map((f) => {
       const [label, advice] = TYPES[f.type];
-      const hard = (f.inside && HARD.includes(f.type)) || (f.type === "line" && f.metres < 60);
-      return { ...f, level: hard ? "stop" : "warn", title: f.name ? `${label}: ${f.name}` : label, text: advice,
-        lines: thin(f.lines) };
+      return { ...f, title: f.name ? `${label}: ${f.name}` : label, text: advice, lines: thin(f.lines) };
     });
   }
 
@@ -359,55 +342,59 @@ const Preflight = (() => {
       const rule = a.military
         ? "Vojenské letisko: osobitné zóny MO SR, žiadosť aj 20 pracovných dní vopred."
         : "Riadený okrsok: do 5 km oznámenie najmenej 24 h vopred a telefonát 15 min pred štartom.";
-      const ban = a.code === "LZIB" ? " Pri Bratislave bol od 6. 12. 2025 vyhlásený aj zákaz do 5 km a 500 m "
-        + "(od 31. 3. 2026 údajne upravený). Over aktuálny stav." : "";
       let title = `${a.name}: ${Lookup.formatDistance(metres)}`;
       if (metres <= zone) title = `Štart v pásme letiska! ${title}`;
       else if (metres - zone <= radius) title = `Okruh doletu zasahuje k letisku. ${title}`;
-      return [{ type: "airport", level: metres <= zone ? "stop" : "warn", title, text: rule + ban,
+      return [{ type: "airport", title, text: rule,
         inside: metres <= zone, metres, lat: a.lat, lon: a.lon, circle: zone, lines: [] }];
     });
   }
 
-  /* Rizikove miesta. Chyba servera sa nezamlci: vrati sa v errors. */
+  /* Rizikove miesta, stat a hranica. Chyba servera sa nezamlci: vrati sa v errors a mapOk = false.
+     Letiska zo zoznamu sa pridaju iba vtedy, ked uradne zony chybaju. */
   async function hazards(lat, lon, radius) {
-    const items = airports(lat, lon, radius);
+    await Airspace.load();
+    const items = Airspace.zones().length ? [] : airports(lat, lon, radius);
     const errors = [];
     const data = query(lat, lon, radius);
     let failure = null;
+    let country = "";
+    let border = false;
     for (const server of OVERPASS) {
       try {
         const answer = await Lookup.getJson(`${server}?${new URLSearchParams({ data })}`, 30000);
         if (answer.remark) throw new Error("server je preťažený");
-        items.push(...fromElements(answer.elements || [], lat, lon));
+        const elements = answer.elements || [];
+        items.push(...fromElements(elements, lat, lon));
+        country = elements.some((e) => e.type === "area" && e.tags && e.tags["ISO3166-1"] === "SK") ? "SK" : "other";
+        border = elements.some((e) => e.type === "way" && e.tags && e.tags.admin_level === "2"
+          && e.tags.boundary === "administrative");
         failure = null;
         break;
       } catch (error) {
         failure = error;
       }
     }
-    if (failure) {
-      errors.push(`Objekty z mapy (cintoríny, školy, vedenia, chránené územia a iné) som neskontroloval: ${failure.message}.`);
-    }
-    items.sort((a, b) => Number(b.level === "stop") - Number(a.level === "stop") || a.metres - b.metres);
-    return { items, errors };
+    if (failure) errors.push(`Okolie z mapy (zástavbu, letiská, chránené územia, štát) som neskontroloval: ${failure.message}.`);
+    items.sort((a, b) => a.metres - b.metres);
+    return { items, errors, mapOk: !failure, country, border };
   }
 
   /* ---------- otazka pre AI ---------- */
-  // iba to, co sa tyka letu: zony zo zoznamu letisk a z mapy
-  const ZONES = ["airport", "airfield", "heliport", "military", "prison", "protected"];
-
   const INSTRUCTIONS = `Si rýchly poradca pilota drona. Odpovedz hneď. Nehľadaj na webe, nepoužívaj nástroje ani zoznam úloh. Použi iba údaje z appky nižšie. Nič si nevymýšľaj. Ak údaj chýba, napíš "chýba".
+
+Farby: ČERVENÁ = zákaz alebo len s povolením. ZELENÁ = povolené za bežných pravidiel. ORANŽOVÁ = neisté. Verdikt appky smieš iba sprísniť, nikdy uvoľniť. Ak si nie si istý, napíš NEISTÉ.
 
 Odpovedz po slovensky presne týmito 5 riadkami, bez úvodu, tabuliek, zdrojov a vysvetlení:
 
-VERDIKT: NEODPORÚČAM ŠTARTOVAŤ / NAJPRV OVER A VYBAV / NENAŠIEL SOM PREKÁŽKU (nie je to povolenie)
+VERDIKT: ZAKÁZANÉ / NEISTÉ, NAJPRV OVER / POVOLENÉ ZA BEŽNÝCH PRAVIDIEL
 POČASIE 3 h: obloha, teplota, zrážky, viditeľnosť
 VIETOR: pri zemi, vo výške, nárazy, smer
-ZÓNY: letiská a zakázané miesta z údajov (NOTAM neoverený)
+ZÓNY: úradné zóny a rizikové miesta z údajov (NOTAM neoverený)
 POZOR: jedna najdôležitejšia vec pred štartom`;
 
-  function prompt({ now, planned, until, place, height, drone, weather: sky_, risks, checked, errors }) {
+  /* verdict = vysledok Airspace.verdict alebo null, ked kontrola este nebezala; zonesText = stav uradnych zon */
+  function prompt({ now, planned, until, place, height, drone, weather: sky_, verdict, zonesText, errors }) {
     const lines = [INSTRUCTIONS, "", "MÔJ LET",
       `Teraz je ${now}. Zaujíma ma čas od ${planned} do ${until}.`,
       `Miesto štartu: GPS ${place.lat.toFixed(6)}, ${place.lon.toFixed(6)}`
@@ -418,17 +405,17 @@ POZOR: jedna najdôležitejšia vec pred štartom`;
         ...sky_.table.rows.map(([label, ...values]) => `- ${label}: ${values.join(" | ")}`),
         `Slnko: ${sky_.sun || "nezistené"}.`, `Kp index (NOAA), najvyšší v tomto čase: ${sky_.kp}.`,
         ...sky_.issues.map((i) => `- upozornenie appky: ${i.text}`));
-    } else lines.push("", "POČASIE: chýba. Bez počasia nepíš, že si nenašiel prekážku.");
-    lines.push("", "ZÓNY PODĽA APPKY (zoznam letísk SR a OpenStreetMap)");
-    const zones = (risks || []).filter((r) => ZONES.includes(r.type)).slice(0, 8);
-    if (!zones.length) lines.push("- appka žiadne nevypísala; neznamená to, že tam nie sú");
-    else {
-      lines.push(...zones.map((r) => `- ${r.title} (${r.inside ? "štart je v tomto pásme alebo vnútri"
-        : `${Lookup.formatDistance(r.metres)} od štartu`}) [${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}]`));
-    }
-    if (!checked) {
-      lines.push("- ZÓNY SÚ NEÚPLNÉ: appka celú mapu okolia nepreverila, iba letiská zo zoznamu a uložené miesta. "
-        + "Napíš to v riadku ZÓNY.");
+    } else lines.push("", "POČASIE: chýba. Bez počasia nepíš, že je let povolený.");
+    lines.push("", "ZÓNY A MIESTO PODĽA APPKY", zonesText);
+    if (!verdict) {
+      lines.push("VERDIKT APPKY: ORANŽOVÁ, kontrola okolia ešte neprebehla. Napíš to v riadku ZÓNY.");
+    } else {
+      lines.push(`VERDIKT APPKY: ${verdict.title}`);
+      verdict.red.slice(0, 8).forEach((r) => lines.push(`- červená: ${r.title}. ${r.text}`.slice(0, 300)));
+      verdict.orange.slice(0, 8).forEach((r) => lines.push(`- oranžová: ${r.title}. ${r.text}`.slice(0, 300)));
+      if (!verdict.red.length && !verdict.orange.length) {
+        lines.push("- v úradných zónach ani v mapových údajoch pri štarte nič nebráni");
+      }
     }
     (errors || []).forEach((e) => lines.push(`- POZOR: ${e}`));
     return lines.join("\n");
@@ -453,11 +440,10 @@ POZOR: jedna najdôležitejšia vec pred štartom`;
         return;
       }
       const size = number(String(parts[3]).replace(/\s|km|m/g, "")) * (/km/i.test(parts[3]) ? 1000 : 1);
-      const stop = kind[1].toUpperCase() !== "POZOR";
       const metres = Lookup.distance(lat, lon, at, lng);
       const circle = Math.min(20000, Math.max(20, size || 100));
       if (items.length < 60) {
-        items.push({ type: "ai", level: stop ? "stop" : "warn", title: String(parts[4]).slice(0, 120),
+        items.push({ type: "ai", level: "warn", title: String(parts[4]).slice(0, 120),
           text: parts.slice(5).join(" ").slice(0, 240), lat: at, lon: lng, circle, metres,
           inside: metres <= circle, lines: [] });
       }

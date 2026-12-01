@@ -54,6 +54,7 @@ a { color: var(--blue); text-decoration: none; }
   bottom: calc(var(--safe-bottom) + 22px); display: flex; flex-direction: column; gap: 10px; }
 .tools button { width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; }
 .tools button .icon { width: 23px; height: 23px; }
+.tools button.zones-all { font-weight: 800; font-size: 10.5px; letter-spacing: .3px; }
 .tools button.active { color: var(--blue); border-color: rgba(76, 195, 255, .6); }
 .here { position: fixed; z-index: 10; left: 50%; transform: translateX(-50%);
   bottom: calc(var(--safe-bottom) + 22px); display: flex; align-items: center; gap: 8px; padding: 13px 22px;
@@ -285,11 +286,11 @@ path.flow { stroke-dasharray: 3 19; animation: flow 1.3s linear infinite; }
 .verdict span { display: block; margin-top: 3px; }
 .verdict.warn { border-color: var(--amber); background: rgba(245, 179, 66, .13); }
 .verdict.warn b { color: var(--amber); }
-.verdict.plain { border-color: var(--line); background: var(--card); }
-.verdict.plain b { color: var(--text); }
+.verdict.ok { border-color: #12d65a; background: rgba(18, 214, 90, .14); }
+.verdict.ok b { color: #4be88a; }
 .risk { display: block; width: 100%; text-align: left; margin-top: 8px; padding: 8px 10px; border-radius: 8px;
   border-left: 4px solid #ff3b30; background: rgba(255, 59, 48, .17); font-size: 13.5px; }
-.risk.warn { border-left-style: dashed; background: rgba(255, 59, 48, .08); }
+.risk.warn { border-left-color: #ff9500; background: rgba(255, 149, 0, .14); }
 .risk.info { border-left-color: var(--blue); background: rgba(76, 195, 255, .1); }
 .risk b { display: block; font-weight: 650; }
 .risk small { display: block; color: var(--muted); font-size: 12.5px; }
@@ -308,6 +309,8 @@ path.flow { stroke-dasharray: 3 19; animation: flow 1.3s linear infinite; }
 .risk-chip b { display: block; font-size: 13.5px; }
 .risk-chip small { display: block; color: var(--muted); font-size: 11px; }
 .risk-chip .button { padding: 8px 10px; font-size: 13px; }
+.risk-chip.careful, .risk-chip.careful > .icon { border-color: #ff9500; }
+.risk-chip.careful > .icon { color: #ff9500; }
 .has-sheet .risk-chip { display: none; }
 .map-label.start-label { margin-top: 18px; border-color: #ff3b30; font-weight: 650; }
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: #141d29; color: var(--text); }

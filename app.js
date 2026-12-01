@@ -233,7 +233,7 @@ const coordsRow = (lat, lon, big) => {
     + `<button class="icon-button" data-act="copy" data-text="${text}" aria-label="Kopírovať súradnice">${icon("copy")}</button></div>`;
 };
 
-const APP_VERSION = "2.9";        // rovnake cislo ako v sw.js
+const APP_VERSION = "3.0";        // rovnake cislo ako v sw.js
 document.querySelectorAll("[data-version]").forEach((box) => { box.textContent = `verzia ${APP_VERSION}`; });
 
 /* Tlacidlo pripnute na karte miesta (neodroluje sa): radius dronu presne z tychto suradnic. */
@@ -437,7 +437,7 @@ const AI_QUESTIONS = {
 };
 // uradne stranky a jedna komunitna mapa; AI ich nenahradza
 const DRONE_LINKS = [
-  ["Slovensko: Dopravný úrad, zóny pre drony", "https://letectvo.nsat.sk/zemepisne-oblasti-uas/"],
+  ["Slovensko: Dopravný úrad, zóny pre drony", "https://letectvo.nsat.sk/bezpilotne-letectvo/zemepisne-oblasti-uas/"],
   ["Slovensko: LPS SR, letecká mapa", "https://gis.lps.sk/"],
   ["Slovensko: LPS SR, NOTAM a formuláre pre drony", "https://aim.lps.sk/web/index.php?fn=600&lng=sk"],
   ["Slovensko: komunitná mapa zón (neoficiálna)", "https://mapy.milujemedrony.sk/"],
@@ -809,11 +809,22 @@ function markSpot(lat, lon) {
   remember("spot", lastSpot);
 }
 
-/* Odstup od zastavby: v podkategorii A3 je to 150 m, inak iba pas pre lepsiu viditelnost. */
-function groundKeep() {
+/* Co urcuje farby: podkategoria drona, planovana vyska a cas. */
+function flightOptions() {
   const saved = recall("pilot") || {};
-  const entry = (saved.drones || {})[flight.model] || {};
-  return Preflight.subcategory({ cls: entry.cls, weight: entry.weight, a2: saved.a2 }) === "A3" ? 150 : 30;
+  const entry = (saved.drones || {})[(flight || droneForm).model] || {};
+  const planned = Date.parse((recall("marks") || {}).planned || "");
+  return { sub: Preflight.subcategory({ cls: entry.cls, weight: entry.weight, a2: saved.a2 }),
+    height: Airspace.height(saved.height === undefined ? "50" : saved.height),
+    from: planned > Date.now() ? planned : Date.now() };
+}
+
+/* Zapne alebo vypne vrstvu vsetkych uradnych zon. */
+async function toggleZones() {
+  const button = $("#zones-button");
+  const result = await Zones.toggleAll(map, flightOptions());
+  button.classList.toggle("active", result.on);
+  if (result.text) toast(result.text);
 }
 
 /* Ukaze cely kruh pod oranzovym polom. */
@@ -844,19 +855,30 @@ function drawZoneKey(state) {
   if (!box || !flight) return;
   const again = ' <button class="button" data-act="zone-retry">Skúsiť znova</button>';
   const notes = [];
-  if (state.airport) notes.push("<em>Štart je v pásme letiska: neodporúčam lietať.</em>");
-  if (state.loading) notes.push(`Kontrolujem mapu: ${state.done} z ${state.total}. Sivá = zatiaľ neoverené.`);
-  else if (state.failed) notes.push(`Časť mapy sa nenačítala (sivá).${again}`);
-  if (state.extra === "busy") notes.push("Ešte overujem elektrické vedenia a väznice…");
-  if (state.extra === "failed") {
-    notes.push(`<em>Elektrické vedenia a väznice som neoveril.</em>${state.loading || state.failed ? "" : again}`);
+  if (state.height > Airspace.OPEN_MAX) {
+    notes.push("<em>Výška nad 120 m je v otvorenej kategórii zakázaná.</em>");
   }
+  if (state.start.length) {
+    const red = state.start.some((hit) => hit.color === "red");
+    notes.push(`<em>Štart je ${red ? "v červenej zóne" : "pri úradnej zóne alebo v neistej zóne"}: `
+      + `${esc(state.start.slice(0, 3).map((hit) => hit.zone.id).join(", "))}.</em>`);
+  }
+  if (!state.status.ok) notes.push(`${esc(state.status.text)} Zelenú neukážem.${again}`);
+  if (state.loading) notes.push(`Kontrolujem mapu: ${state.done} z ${state.total}. Oranžová = zatiaľ neoverené.`);
+  else if (state.failed) notes.push(`Časť mapy sa nenačítala, ostáva oranžová.${again}`);
+  if (state.extra === "busy") notes.push("Overujem štát, letiská a väznice…");
+  if (state.extra === "failed") {
+    notes.push(`<em>Štát, letiská a väznice som neoveril, preto nič nie je zelené.</em>${again}`);
+  }
+  if (state.country === "other") notes.push("Miesto nie je na Slovensku, preto nič nie je zelené.");
+  else if (state.border) notes.push("Blízko je štátna hranica: pás pri nej a územie za ňou ostávajú oranžové.");
+  if (!state.sub) notes.push("Triedu drona nepoznám: zelená platí s najprísnejším odstupom 150 m od zástavby.");
   if (state.rough) notes.push("Veľký okruh: menšie objekty môžu chýbať.");
   const far = flight.radius > 1000 ? " Drona musíš stále vidieť, na celý kruh nedovidíš." : "";
-  notes.push(`Zelená nie je povolenie. NOTAM a dočasné zóny appka nevidí.${far}`);
+  notes.push(`Farby platia do ${state.height} m. NOTAM appka nepozná.${far}`);
   notes.push("<strong>Ťukni na toto pole:</strong> dolet od posledného ťuknutého miesta.");
-  box.innerHTML = '<p class="zone-colors"><span><i class="go"></i>bez nájdenej prekážky</span>'
-    + '<span><i class="care"></i>pozor, objekty</span><span><i class="no"></i>neodporúčam lietať</span></p>'
+  box.innerHTML = '<p class="zone-colors"><span><i class="go"></i>povolené za bežných pravidiel</span>'
+    + '<span><i class="care"></i>neisté, over</span><span><i class="no"></i>zákaz alebo len s povolením</span></p>'
     + notes.map((note) => `<small>${note}</small>`).join("");
 }
 
@@ -882,7 +904,7 @@ function drawFlight() {
     + '<button class="button" data-act="drone-edit">Upraviť</button>'
     + `<button class="icon-button" data-act="drone-clear" aria-label="Zrušiť rádius">${icon("close")}</button>`
     + '<div id="zone-key" class="zone-key"></div>';
-  Zones.show(map, flight, groundKeep(), drawZoneKey);
+  Zones.show(map, flight, flightOptions(), drawZoneKey);
 }
 
 function markFlight() {
@@ -1416,6 +1438,7 @@ document.body.addEventListener("click", async (event) => {
   if (action === "drone-here") flightHere();
   if (action === "drone-spot") openCalc(Number(button.dataset.lat), Number(button.dataset.lon));
   if (action === "zone-retry") Zones.retry();
+  if (action === "zones-all") toggleZones();
   if (action === "drone-clear") {
     flight = null;
     remember("flight", null);
