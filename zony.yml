@@ -1,0 +1,45 @@
+# Raz denne stiahne uradne zony pre drony a ulozi ich do zony_sk.json.
+# Appka bez cerstveho overenia (7 dni) prestane ukazovat zelenu.
+name: Uradne zony pre drony
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: zony
+  cancel-in-progress: false
+
+jobs:
+  zony:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Stiahnut a previest zony
+        run: python tools/zony.py
+      - name: Ulozit zmenu
+        id: commit
+        run: |
+          if git diff --quiet -- zony_sk.json; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Aktualizacia uradnych zon pre drony" -- zony_sk.json
+          git push
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      # zmena od GITHUB_TOKEN sama nespusti zverejnenie stranky
+      - name: Zverejnit stranku
+        if: steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/${{ github.repository }}/pages/builds"
