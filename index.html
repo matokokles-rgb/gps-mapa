@@ -26,6 +26,7 @@
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.500V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.500a2 2 0 0 0 2 2h2.500"/></symbol>
   <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
   <symbol id="i-mountain" viewBox="0 0 24 24"><path d="M3 19l6.500-11 4 6.500 2.500-3.500 5 8z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.500 6h.200M4.500 12h.200M4.500 18h.200"/></symbol>
   <symbol id="i-house" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6.500 9.500V20h11V9.500M10 20v-5h4v5"/></symbol>
   <symbol id="i-city" viewBox="0 0 24 24"><path d="M4 20V9h6v11M10 20V4h7v16M17 20v-7h3v7M3 20h18M13 8h1M13 12h1M7 13h0.500"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 4l2.400 5 5.400.700-4 3.800 1 5.400L12 16.300 7.200 18.900l1-5.400-4-3.800 5.400-.700z"/></symbol>
@@ -77,6 +78,10 @@
 
 <button id="compass-button" class="glass compass-open" data-act="compass" hidden><svg class="icon"><use href="#i-compass"/></svg>Kompas</button>
 
+<button id="peak-button" class="glass peak-open" data-act="peak" aria-label="PEAK: obzor s vrchmi a vzdialenosťou"><svg class="icon"><use href="#i-mountain"/></svg>PEAK</button>
+
+<section id="wind-dock" class="glass wind-dock" aria-label="Vietor a dolet" hidden></section>
+
 <div id="compass" class="compass" hidden>
   <div id="compass-top" class="glass compass-top">
     <svg viewBox="0 0 100 100" aria-hidden="true">
@@ -86,7 +91,7 @@
       <text id="compass-J" x="50" y="83">J</text><text id="compass-Z" x="17" y="50">Z</text>
       <path class="aim" d="M50 31l9 28-9-7-9 7z"/>
     </svg>
-    <div><b id="compass-dir"></b><small id="compass-note"></small></div>
+    <div><b id="compass-dir"></b><small id="compass-note"></small><small id="compass-wind"></small></div>
     <button class="icon-button" data-act="compass-close" aria-label="Zavrieť kompas"><svg class="icon"><use href="#i-close"/></svg></button>
   </div>
   <div id="compass-me" class="compass-me" aria-hidden="true">
@@ -101,6 +106,28 @@
       <button class="icon-button" data-act="compass-far" aria-label="Oddialiť">−</button>
       <button class="icon-button" data-act="compass-near" aria-label="Priblížiť">+</button></div>
   </div>
+</div>
+
+<div id="peak" class="peak" hidden>
+  <canvas id="peak-canvas" aria-label="Obzor s vrchmi. Potiahni na otočenie, ťukni na vrch."></canvas>
+  <div id="peak-top" class="peak-top">
+    <button class="glass peak-key" data-act="peak-close" aria-label="Zavrieť PEAK"><svg class="icon"><use href="#i-close"/></svg></button>
+    <div id="peak-dir" class="glass peak-dir" aria-live="polite"></div>
+    <button class="glass peak-key" data-act="peak-list" aria-label="Zoznam vrchov"><svg class="icon"><use href="#i-list"/></svg></button>
+    <button id="peak-follow" class="glass peak-key" data-act="peak-follow" aria-label="Otáčať podľa kompasu"><svg class="icon"><use href="#i-compass"/></svg></button>
+  </div>
+  <div id="peak-note" class="glass peak-note" role="status" hidden></div>
+  <div id="peak-panel" class="peak-panel">
+    <div class="peak-zoom">
+      <button class="glass" data-act="peak-in" aria-label="Priblížiť">+</button>
+      <button class="glass" data-act="peak-out" aria-label="Oddialiť">−</button>
+    </div>
+    <div id="peak-card"></div>
+    <div id="peak-chips"></div>
+    <div id="peak-where" class="peak-where"></div>
+    <small id="peak-credit"></small>
+  </div>
+  <div id="peak-list" class="glass peak-list" aria-label="Zoznam vrchov" hidden></div>
 </div>
 
 <div class="tools">
@@ -161,8 +188,10 @@
 <script src="airspace.js"></script>
 <script src="preflight.js"></script>
 <script src="zones.js"></script>
+<script src="wind.js"></script>
 <script src="app.js"></script>
 <script src="compass.js"></script>
+<script src="peak.js"></script>
 <script src="pilot.js"></script>
 </body>
 </html>

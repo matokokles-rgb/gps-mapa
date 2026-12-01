@@ -2,15 +2,17 @@
 // Po kazdej uprave suborov appky treba zvysit cislo vo VERSION aj APP_VERSION v app.js a prepisat NOTES.
 "use strict";
 
-const VERSION = "gps-mapa-3.1";
+const VERSION = "gps-mapa-3.4";
 const NOTES = [                    // text pre okno s upozornenim na tuto verziu
-  "Nový kompas: po vyznačení doletu ťukni vľavo dole na Kompas. Mapa sa točí podľa mobilu.",
-  "Dole vidíš, aká zóna je pred tebou a ako ďaleko.",
-  "Pri prvom zapnutí povoľ Pohyb a orientáciu.",
+  "Nové tlačidlo PEAK: obzor s názvami vrchov a vzdialenosťou od tvojej GPS, otáča sa s mobilom.",
+  "V PEAK sa pozrieš aj z výšky drona (30, 50 alebo 120 m).",
+  "Vietor priamo v mape a dolet drona podľa vetra a batérie.",
+  "Počasie sa ukáže hneď, na kontrolu okolia sa už nečaká.",
 ];
 const FILES = [
   "./", "index.html", "app.css", "app.js", "types.js", "data.js", "lookup.js", "draw.js", "sights.js", "drones.js",
-  "airspace.js", "preflight.js", "zones.js", "pilot.js", "compass.js", "zony_sk.json",
+  "airspace.js", "preflight.js", "zones.js", "wind.js", "pilot.js", "compass.js", "peak.js",
+  "zony_sk.json",
   "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png",
   "vendor/leaflet.js", "vendor/leaflet.css",
 ];

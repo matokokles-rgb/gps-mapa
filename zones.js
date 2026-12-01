@@ -13,7 +13,7 @@ const Zones = (() => {
     "college", "kindergarten", "hospital", "stadium", "pitch", "playground", "track", "theme_park", "zoo",
     "bus_station", "quarry"]);
   const PEOPLE = new Set(["park", "garden", "allotments", "golf_course", "recreation_ground", "village_green"]);
-  const SERVERS = ["https://overpass.private.coffee/api/interpreter", "https://overpass-api.de/api/interpreter"];
+  const RETRY = [20, 45, 90, 180, 300, 300];  // s: dalsie pokusy, ked sa cast mapy nenacita
   const MOST_TILES = 48;
 
   let layer = null;
@@ -333,6 +333,7 @@ const Zones = (() => {
       total: area.tiles.length,
       failed: area.tiles.filter((t) => t.failed).length,
       extra: area.extraState,
+      retry: Boolean(area.timer),
       country: area.country,
       rough: area.zoom < 13,
       border: area.tiles.some((t) => (t.data || []).some((i) => i.g === "border")),
@@ -353,18 +354,9 @@ const Zones = (() => {
       + `is_in(${at})->.a;area.a["ISO3166-1"="SK"];out ids;`;
     try {
       const found = await Store.cached(`zon2x:${at}:${metres}`, async () => {
-        let failure;
-        for (const server of SERVERS) {
-          try {
-            const answer = await Lookup.getJson(`${server}?${new URLSearchParams({ data })}`, 25000);
-            if (answer.remark) throw new Error("server je preťažený");
-            const elements = answer.elements || [];
-            return { country: elements.some((e) => e.type === "area") ? "SK" : "other", items: objects(elements) };
-          } catch (error) {
-            failure = error;
-          }
-        }
-        throw failure;
+        const answer = await Lookup.overpass(data, { limit: 25000 });
+        const elements = answer.elements || [];
+        return { country: elements.some((e) => e.type === "area") ? "SK" : "other", items: objects(elements) };
       });
       current.extra = boxed(found.items);
       current.country = found.country;
@@ -373,12 +365,39 @@ const Zones = (() => {
       current.extraState = "failed";
     }
     if (area !== current) return;
+    later(current);
     repaint();
     report();
   }
 
+  const missing = (current) => current.extraState === "failed" || current.tiles.some((t) => t.failed);
+
+  /* Ked sa cast mapy nenacitala, appka to o chvilu skusi sama a farby doplni. */
+  function later(current) {
+    if (area !== current || current.timer || current.loading || current.extraState === "busy") return;
+    if (!missing(current)) {
+      current.tries = 0;
+      return;
+    }
+    const wait = RETRY[current.tries];
+    if (!wait) return;
+    current.timer = setTimeout(() => {
+      current.timer = null;
+      if (area !== current) return;
+      if (document.hidden) {                    // kym appka nie je na obrazovke, pocka
+        later(current);
+        return;
+      }
+      current.tries += 1;
+      load(current);
+    }, wait * 1000);
+  }
+
   /* Stiahne chybajuce dlazdice, vzdy najviac sest naraz. */
   async function load(current) {
+    if (current.loading) return;
+    clearTimeout(current.timer);
+    current.timer = null;
     current.loading = true;
     const queue = current.tiles.filter((t) => !t.data);
     queue.forEach((t) => { t.failed = false; });
@@ -406,6 +425,7 @@ const Zones = (() => {
     await Promise.all([1, 2, 3, 4, 5, 6].map(worker));
     if (area !== current) return;
     current.loading = false;
+    later(current);
     repaint();
     report();
   }
@@ -453,8 +473,9 @@ const Zones = (() => {
       zoom -= 1;
       numbers = tilesIn(lat, lon, reach, zoom);
     }
+    if (area) clearTimeout(area.timer);
     area = { key, lat, lon, radius, ...options, zoom, extra: null, extraState: "", country: "", reach: null,
-      loading: true, airports: Preflight.airports(lat, lon, radius),
+      loading: false, timer: null, tries: 0, airports: Preflight.airports(lat, lon, radius),
       tiles: numbers.map(([x, y]) => ({ x, y, data: null, failed: false })) };
     repaint();
     load(area);
@@ -462,12 +483,14 @@ const Zones = (() => {
 
   function retry() {
     if (area && !area.loading) {
+      area.tries = 0;
       Airspace.load(true);
       load(area);
     }
   }
 
   function clear() {
+    if (area) clearTimeout(area.timer);
     area = null;
     if (layer) layer.remove();
     layer = null;

@@ -130,6 +130,7 @@ const Compass = (() => {
     }
     $("#compass-dir").textContent = direction;
     $("#compass-note").textContent = note;
+    $("#compass-wind").textContent = Wind.sentence(target !== null && !denied ? heading : null);
 
     // bez smeru zo senzora by veta "pred tebou" klamala
     const known = target !== null && !denied;

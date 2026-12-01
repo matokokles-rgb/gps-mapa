@@ -192,6 +192,32 @@ const Store = (() => {
     }
   }
 
-  return { loadPacks, importPack, removePack, packAt, cell, cellOf, part, cached, decodeLine,
+  /* Priame citanie a zapis do pamate; chyba pamate appku nezastavi. */
+  async function saved(key) {
+    const entry = await run("cache", "readonly", (s) => s.get(key)).catch(() => null);
+    return entry ? entry.data : null;
+  }
+
+  async function save(key, data) {
+    await run("cache", "readwrite", (s) => s.put({ time: Date.now(), data }, key)).catch(() => {});
+  }
+
+  /* Z odpovedi, ktorych kluc zacina na prefix, necha iba `keep` najnovsich. */
+  async function trim(prefix, keep) {
+    const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`);
+    const list = [];
+    await run("cache", "readonly", (s) => {
+      s.openCursor(range).onsuccess = (event) => {
+        const at = event.target.result;
+        if (!at) return;
+        list.push([at.value.time, at.primaryKey]);
+        at.continue();
+      };
+    }).catch(() => {});
+    const old = list.sort((a, b) => b[0] - a[0]).slice(keep);
+    if (old.length) await run("cache", "readwrite", (s) => { old.forEach(([, key]) => s.delete(key)); }).catch(() => {});
+  }
+
+  return { loadPacks, importPack, removePack, packAt, cell, cellOf, part, cached, saved, save, trim, decodeLine,
     list: () => packs };
 })();

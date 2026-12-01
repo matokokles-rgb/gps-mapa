@@ -18,7 +18,9 @@ const REQUIRED = [["cls", "štítok triedy"], ["reg", "registráciu"], ["a1", "s
 const pilot = { drones: {}, name: "", reg: "", regNo: "", a1: "", a2: "", insurance: "", insuranceUntil: "",
   rid: "", height: "50", ...recall("pilot") };
 const riskGroup = L.layerGroup().addTo(map);
-let check = null;                 // posledna kontrola miesta: {key, lat, lon, radius, at, loading, sky, risks, errors}
+// posledna kontrola miesta: {key, lat, lon, radius, centre, sky, source, risks, mapOk, country, border, errors,
+// busy, tries, timer}; pocasie (sky) a okolie z mapy (source) prichadzaju nezavisle od seba
+let check = null;
 let marks = recall("marks");      // co je na mape: {key, lat, lon, label, town, object, at, app, ai, verdict, answer, pending}
 // znacky zo starsej verzie sa neberu, mali ine farby
 if (!marks || !marks.key || marks.v !== 3 || Date.now() - marks.at > 24 * 3600000) marks = null;
@@ -96,28 +98,40 @@ function judge(place, result) {
     hint: lower ? `Do ${lower} m nad zemou by toto miesto vyšlo zelené.` : "" };
 }
 
-/* ---------- pocasie a Kp: nacita sa dopredu, aby bolo v otazke hned pri tuknuti ---------- */
-let skyCache = null;              // {key, at, promise, value: {data | error, kp}}
+/* ---------- pocasie a Kp: nacita sa hned a na nic ine neceka ---------- */
+const SKY_FRESH = 15 * 60000;
+const SKY_NEAR = 500;             // m: predpoved je pre tak blizke miesta rovnaka
+let skyCache = null;              // {lat, lon, at, promise, value: {data | error, kp}}
+
+const sameSky = (place) => skyCache && Lookup.distance(skyCache.lat, skyCache.lon, place.lat, place.lon) <= SKY_NEAR;
 
 function loadSky(place, force) {
-  const key = placeKey(place);
   const old = skyCache;
-  if (!force && old && old.key === key
-    && (!old.value || (!old.value.error && Date.now() - old.at < 15 * 60000))) return old.promise;
-  const entry = { key, at: Date.now(), value: null };
-  entry.promise = Promise.all([
-    Preflight.weather(place.lat, place.lon).then((data) => ({ data }), (error) => ({ error: error.message })),
-    Preflight.kpList().catch(() => null),
-  ]).then(([sky, kp]) => {
-    Object.assign(entry, { at: Date.now(), value: { ...sky, kp } });
-    return entry.value;
-  });
+  if (!force && sameSky(place) && (!old.value || (!old.value.error && Date.now() - old.at < SKY_FRESH))) {
+    return old.promise;
+  }
+  const entry = { lat: place.lat, lon: place.lon, at: Date.now(), value: null };
+  const weather = Preflight.weather(place.lat, place.lon, force)
+    .then((data) => ({ data }), (error) => ({ error: error.message }));
+  const index = Preflight.kpList().catch(() => null);
+  // Kp je iba doplnok: ak neprichadza, pocasie sa ukaze bez neho a Kp sa doplni neskor
+  entry.promise = Promise.all([weather, Promise.race([index, new Promise((r) => setTimeout(r, 1500, null))])])
+    .then(([sky, kp]) => {
+      Object.assign(entry, { at: Date.now(), value: { ...sky, kp } });
+      if (!kp) {
+        index.then((late) => {
+          if (!late) return;
+          entry.value.kp = late;
+          refreshViews();
+        });
+      }
+      return entry.value;
+    });
   skyCache = entry;
   return entry.promise;
 }
 
-const skyFor = (place) => (skyCache && skyCache.key === placeKey(place) && Date.now() - skyCache.at < 30 * 60000
-  ? skyCache.value : null);
+const skyFor = (place) => (sameSky(place) && Date.now() - skyCache.at < 30 * 60000 ? skyCache.value : null);
 
 /* Ulozene znacky pre miesto; GPS sa pri tom istom stati o par metrov hybe. */
 const savedFor = (place) => (marks && Lookup.distance(marks.lat, marks.lon, place.lat, place.lon) < 100
@@ -133,32 +147,149 @@ function marksFor(place) {
   return marks;
 }
 
+/* ---------- kontrola miesta: bezi na pozadi a vysledky doplna, ked pridu ---------- */
+const MAP_REFRESH = 86400000;               // po dni sa ulozene okolie ticho obnovi
+const RETRY = [20, 45, 90, 180, 300, 300];  // s: dalsie pokusy, ked server mapy neodpovie
+
+/* Prekresli, co je prave otvorene. */
+function refreshViews() {
+  updateCheck();
+  const state = $("#quick-state");
+  if (state && ai) state.textContent = quickState(currentPlace());
+}
+
+/* Prepocita miesta z mapy pre aktualny bod kontroly. */
+function readCheck(run) {
+  const found = Preflight.read(run.source, run.lat, run.lon, run.radius);
+  Object.assign(run, { risks: found.items, country: found.country, border: found.border,
+    mapOk: Boolean(run.source) });
+}
+
+function checkSky(run, force) {
+  clearTimeout(run.skyTimer);
+  loadSky(run, force).then((sky) => {
+    if (check !== run) return;
+    run.sky = sky;
+    if (sky.error && run.skyTries < RETRY.length) {
+      run.skyTimer = setTimeout(() => { if (check === run) checkSky(run, true); }, RETRY[run.skyTries++] * 1000);
+    }
+    refreshViews();
+  });
+}
+
+/* Nove okolie: prepocita, ulozi znacky a ak uzivatel robi nieco ine, da mu vediet. */
+function mapArrived(run, source) {
+  run.source = source;
+  run.centre = { lat: source.lat, lon: source.lon };
+  run.errors = [];
+  const first = !run.mapOk;
+  readCheck(run);
+  // na mapu sa kresli iba z otvoreneho sprievodcu alebo k uz ulozenym znackam
+  const watching = Boolean(ai && ai.view === "drone");
+  if (savedFor(run) || (watching && checkFor(currentPlace()) === run)) {
+    Object.assign(marksFor(watching ? currentPlace() : run), { app: run.risks, at: Date.now() });
+    saveMarks();
+    drawRisks();
+  }
+  refreshViews();
+  if (first && !watching && Date.now() - run.started > 4000) toast(`Okolie doplnené. ${judge(run, run).title}`);
+}
+
+async function loadMap(run) {
+  if (run.busy) return;
+  clearTimeout(run.timer);
+  run.timer = null;
+  run.busy = true;
+  refreshViews();
+  try {
+    const source = await Preflight.fetchSurroundings(run.centre.lat, run.centre.lon, run.radius, run.abort.signal);
+    if (check !== run) return;
+    run.busy = false;
+    run.tries = 0;
+    mapArrived(run, source);
+  } catch (error) {
+    if (check !== run) return;
+    run.busy = false;
+    run.failedAt = Date.now();
+    run.errors = [run.mapOk ? `Čerstvé okolie sa nepodarilo stiahnuť (${error.message}), platí uložené.`
+      : `Okolie z mapy (zástavbu, chránené územia, štát) ešte nemám: ${error.message}.`];
+    if (!run.mapOk && run.tries < RETRY.length) {
+      run.timer = setTimeout(() => retryMap(run), RETRY[run.tries++] * 1000);
+    }
+    refreshViews();
+  }
+}
+
+/* Dalsi pokus; kym appka nie je na obrazovke, pocka. */
+function retryMap(run) {
+  run.timer = null;
+  if (check !== run || run.mapOk) return;
+  if (document.hidden) run.due = true;
+  else loadMap(run);
+}
+
+/* Navrat do appky alebo signalu: chybajuce udaje sa skusia hned. */
+function wakeCheck(online) {
+  const run = check;
+  if (!run || document.hidden || (!online && !run.due)) return;
+  run.due = false;
+  if (online) Object.assign(run, { tries: 0, skyTries: 0 });
+  if (!run.mapOk) loadMap(run);
+  if (run.sky && run.sky.error) checkSky(run, true);
+}
+window.addEventListener("online", () => wakeCheck(true));
+document.addEventListener("visibilitychange", () => wakeCheck(false));
+
+function stopCheck(run) {
+  clearTimeout(run.timer);
+  clearTimeout(run.skyTimer);
+  run.abort.abort();
+}
+
 async function runCheck(force) {
   if (!ai) return;
   const place = currentPlace();
   const radius = checkRadius();
-  const old = checkFor(place);
-  if (!force && old && (old.loading || (Date.now() - old.at < 15 * 60000 && old.radius >= radius - 500))) return;
-  const run = { key: placeKey(place), lat: place.lat, lon: place.lon, radius, at: Date.now(), loading: true };
-  check = run;
-  updateCheck();
-  const [sky, found] = await Promise.all([
-    loadSky(place, force),
-    Preflight.hazards(place.lat, place.lon, radius)
-      .catch((error) => ({ items: [], errors: [error.message], mapOk: false })),
-  ]);
-  if (check !== run) return;                     // medzitym sa kontroluje ine miesto
-  Object.assign(run, { loading: false, at: Date.now(), sky, risks: found.items, errors: found.errors,
-    mapOk: found.mapOk, country: found.country, border: found.border });
-  // na mapu sa kresli iba z otvoreneho sprievodcu alebo k uz ulozenym znackam
-  if (savedFor(place) || (ai && ai.view === "drone")) {
-    Object.assign(marksFor(place), { app: run.risks, at: Date.now() });
-    saveMarks();
-    drawRisks();
+  const old = check;
+  // maly posun (GPS) nezacina odznova: bezi dalej ta ista kontrola
+  if (!force && old && old.radius >= radius - 500
+    && Lookup.distance(old.centre.lat, old.centre.lon, place.lat, place.lon) <= Preflight.REUSE) {
+    if (old.key !== placeKey(place)) {
+      Object.assign(old, { key: placeKey(place), lat: place.lat, lon: place.lon });
+      readCheck(old);
+    }
+    checkSky(old);
+    // chybajuce alebo stare okolie sa skusi znova, ale nie hned po neuspechu
+    const wanted = !old.mapOk || Date.now() - old.source.time > MAP_REFRESH;
+    if (old.ready && wanted && Date.now() - old.failedAt > 10000) {
+      old.tries = 0;
+      loadMap(old);
+    }
+    refreshViews();
+    return;
   }
-  updateCheck();
-  const state = $("#quick-state");
-  if (state && ai) state.textContent = quickState(currentPlace());
+  if (old) stopCheck(old);
+  const run = { key: placeKey(place), lat: place.lat, lon: place.lon, centre: { lat: place.lat, lon: place.lon },
+    radius, started: Date.now(), sky: null, source: null, risks: [], mapOk: false, country: "", border: false,
+    errors: [], busy: false, ready: false, failedAt: 0, tries: 0, skyTries: 0, timer: null, skyTimer: null,
+    abort: new AbortController() };
+  check = run;
+  readCheck(run);
+  refreshViews();
+  checkSky(run, force);
+  Airspace.load().then(() => {                    // uradne zony: cervene sa ukazu hned, ako su nacitane
+    if (check !== run) return;
+    readCheck(run);
+    refreshViews();
+  });
+  const saved = await Preflight.savedSurroundings(run.lat, run.lon, radius);
+  if (check !== run) return;
+  run.ready = true;
+  if (saved) {
+    run.radius = Math.max(radius, saved.radius);
+    mapArrived(run, saved);
+  }
+  if (force || !saved || Date.now() - saved.time > MAP_REFRESH) loadMap(run);
 }
 
 function assessment(result) {
@@ -323,23 +454,37 @@ function reasonHtml(level, reason, items) {
     : `<button class="risk ${level}" data-act="risk-go" data-index="${index}">${body}</button>`;
 }
 
+/* Kedy bolo okolie z mapy stiahnute a co sa s nim prave deje. */
+function mapState(result) {
+  if (result.mapOk) {
+    const when = new Date(result.source.time).toLocaleString("sk-SK", { day: "numeric", month: "numeric",
+      hour: "2-digit", minute: "2-digit" });
+    return `Okolie z mapy stiahnuté ${when}.${result.busy ? " Na pozadí sťahujem čerstvé." : ""}`;
+  }
+  if (result.busy) return "Okolie z mapy zisťujem na pozadí. Appku môžeš ďalej používať, doplním ho sám.";
+  if (result.timer || result.due) return "Server mapy zatiaľ neodpovedá. O chvíľu to skúsim znova sám.";
+  if (result.errors.length) return "Okolie sa nepodarilo zistiť. Skús Skontrolovať znova.";
+  return "Pripravujem kontrolu okolia.";
+}
+
 function checkHtml() {
   const place = currentPlace();
   const result = checkFor(place);
   if (!result) return '<button class="button primary full" data-act="check-run">Skontrolovať počasie a okolie</button>';
-  if (result.loading) {
-    return skeletons + '<div class="note">Zisťujem počasie a okolie. Môže to trvať aj minútu.</div>';
-  }
   const sky = assessment(result);
   const judged = judge(place, result);
+  const waiting = !result.mapOk;
   const meaning = {
     red: judged.red.some((r) => r.ban) ? "Takto tu neštartuj. Dôvody sú nižšie."
       : "Bez povolenia neštartuj. Dôvody sú nižšie.",
-    orange: "Appka si nie je istá. Over dôvody nižšie alebo sa opýtaj AI.",
+    orange: waiting ? "Okolie ešte nie je overené, preto zatiaľ neštartuj podľa tejto farby."
+      : "Appka si nie je istá. Over dôvody nižšie alebo sa opýtaj AI.",
     green: `Do ${judged.options.height} m nad zemou. Drona musíš stále vidieť a neleť nad ľuďmi. `
       + "NOTAM appka nepozná.",
   }[judged.color];
-  let html = verdictBox(judged.color, judged.title, `${meaning} ${judged.hint}`.trim());
+  const title = waiting && judged.color === "orange" ? "ORANŽOVÁ: OKOLIE EŠTE NIE JE OVERENÉ" : judged.title;
+  let html = verdictBox(judged.color, title, `${meaning} ${judged.hint}`.trim())
+    + `<div class="note" id="map-state">${esc(mapState(result))}</div>`;
   if (judged.color === "green" && !judged.options.sub) {
     html += '<div class="note">Triedu drona nepoznám, preto som použil najprísnejší odstup 150 m od zástavby.</div>';
   }
@@ -347,8 +492,21 @@ function checkHtml() {
   if (papers.length) {
     html += verdictBox("red", "Doklady: takto neštartuj", papers.map((d) => d.text).join(" "));
   }
+  // pocasie je hned pod verdiktom, aby ho nebolo treba hladat
+  if (!result.sky) {
+    html += '<h3>Počasie na 3 hodiny</h3><div class="skeleton"></div><div class="note">Načítavam počasie…</div>';
+  } else if (sky && sky.table) {
+    html += "<h3>Počasie na 3 hodiny</h3>"
+      + (sky.issues.some((i) => i.level === "stop")
+        ? verdictBox("red", "Počasie: neodporúčam štartovať", "Dôvody sú pod tabuľkou.") : "")
+      + weatherHtml(sky) + notes(sky.issues)
+      + '<div class="note">Dolet na mape si vietor z predpovede doplní sám: pre miesto štartu a tvoju výšku.</div>';
+  } else {
+    html += verdictBox("orange", "Počasie som nezistil", (sky && sky.error) || "Skontroluj signál.");
+  }
   html += judged.red.map((r) => reasonHtml("stop", r, judged.items)).join("")
-    + judged.orange.map((r) => reasonHtml("warn", r, judged.items)).join("");
+    + judged.orange.filter((r) => !(waiting && r.title === "Okolie na mape nie je skontrolované"))
+      .map((r) => reasonHtml("warn", r, judged.items)).join("");
   const other = judged.items.filter((i) => i.level === "info");
   if (other.length) {
     html += "<h3>Ďalšie prekážky v okolí</h3>"
@@ -361,16 +519,6 @@ function checkHtml() {
       + "</small></div>").join("");
   }
   html += '<button class="button primary full" data-act="check-map">Ukázať okolie na mape</button>';
-  if (sky && sky.table) {
-    html += "<h3>Počasie na 3 hodiny</h3>"
-      + (sky.issues.some((i) => i.level === "stop")
-        ? verdictBox("red", "Počasie: neodporúčam štartovať", "Dôvody sú pod tabuľkou.") : "")
-      + weatherHtml(sky) + notes(sky.issues)
-      + `<button class="button full" data-act="use-wind" data-wind="${sky.wind}">Použiť vietor ${sky.wind} km/h `
-      + "vo výpočte doletu</button>";
-  } else {
-    html += verdictBox("orange", "Počasie som nezistil", (sky && sky.error) || "Skontroluj signál.");
-  }
   html += result.errors.map((e) => `<div class="note warning">${esc(e)}</div>`).join("");
   return html + '<button class="button full" data-act="check-run">Skontrolovať znova</button>'
     + `<div class="note">${esc(Airspace.status().text)} Z mapy sa hľadá: zástavba a budovy do 150 m, letiská do 5,5 km, `
@@ -395,7 +543,7 @@ function updateCheck() {
   if (!box) return;
   box.innerHTML = checkHtml();
   const result = checkFor(currentPlace());
-  const done = Boolean(result && !result.loading && result.mapOk && result.sky && result.sky.data);
+  const done = Boolean(result && result.mapOk && result.sky && result.sky.data);
   $("#step-2").classList.toggle("done", done);
   $("#step-2 header i").textContent = done ? "✓" : "2";
 }
@@ -417,11 +565,12 @@ function providersHtml(topic) {
 
 function quickState(place) {
   const sky = skyFor(place);
-  if (!sky) return "Načítavam počasie. Počkaj, kým bude pripravené.";
-  if (sky.error) return "Počasie som nezistil. Skontroluj signál, zavri okno AI a otvor ho znova.";
+  if (!sky) return "Načítavam počasie…";
+  if (sky.error) return "Počasie som nezistil. Skontroluj signál, skúsim to znova.";
   const result = checkFor(place);
-  return result && !result.loading ? "Počasie a kontrola okolia sú pripravené. Môžeš ťuknúť na Claude."
-    : "Počasie je pripravené, ešte kontrolujem okolie. Bez toho AI odpovie, že si nie je istá.";
+  return result && result.mapOk ? "Počasie a kontrola okolia sú pripravené. Môžeš ťuknúť na Claude."
+    : "Počasie je pripravené, môžeš ťuknúť na Claude. Okolie dopĺňam na pozadí; kým nepríde, AI napíše, "
+      + "že ho nemá overené.";
 }
 
 /* Prva obrazovka AI: tlacidlo so sprievodcom a hned pod nim ikona AI. */
@@ -459,13 +608,17 @@ function stepAnswer(place) {
   let result = "";
   if (saved && saved.answer) {
     const checked = checkFor(place);
-    const base = checked && !checked.loading ? checked : { risks: saved.app, mapOk: false, radius: checkRadius() };
+    const base = checked && checked.mapOk ? checked : { risks: saved.app, mapOk: false, radius: checkRadius() };
     const app = judge(place, base);
     const color = Airspace.worst(app.color, Airspace.answerColor(saved.verdict) || "orange");
     const title = color === app.color ? app.title
       : color === "red" ? "ČERVENÁ: PODĽA AI ZAKÁZANÉ" : "ORANŽOVÁ: NEISTÉ, NAJPRV OVER";
     result += verdictBox(color, title, `Appka: ${app.title}. AI: ${saved.verdict.replace(/^\s*VERDIKT\s*:\s*/i, "")
       || "verdikt chýba"}. AI môže farbu iba sprísniť. Nie je to povolenie úradu.`);
+    if (saved.partial && checked && checked.mapOk) {
+      result += '<div class="note warning">Keď si sa pýtal, okolie ešte nebolo overené. Teraz už je, AI sa môžeš '
+        + "opýtať znova.</div>";
+    }
     result += notes(saved.answer.split(/\r?\n/).map((line) => line.replace(/[*`#]/g, "").trim())
       .filter((line) => line && !/^VERDIKT/i.test(line)).slice(0, 8).map((line) => ({ level: "info", text: line })));
     if (saved.ai.length) {
@@ -488,7 +641,7 @@ function pilotHtml(place) {
     + "zodpovednosť sú vždy na tebe.</b></div>"
     + step(0, "Tvoj dron a doklady", pilotReady() && !ai.editing, stepDrone())
     + step(1, "Miesto, čas a výška", false, stepPlace(place))
-    + step(2, "Počasie a okolie", Boolean(result && !result.loading && result.mapOk),
+    + step(2, "Počasie a okolie", Boolean(result && result.mapOk && result.sky && result.sky.data),
       `<div id="check-box">${checkHtml()}</div>`)
     + step(3, "Opýtaj sa AI", Boolean(saved && (saved.pending || saved.answer)), stepAsk())
     + step(4, "Vlož odpoveď AI", Boolean(saved && saved.answer), stepAnswer(place))
@@ -504,10 +657,11 @@ function droneQuestion() {
   const place = currentPlace();
   const data = droneData();
   const result = checkFor(place);
-  const done = Boolean(result && !result.loading);
-  const loaded = done && result.sky && result.sky.data ? result.sky : skyFor(place);
+  // otazka necaka na nic: ide v nej to, co appka prave ma
+  const base = result || { risks: [], mapOk: false, radius: checkRadius() };
+  const loaded = skyFor(place) || (result && result.sky);
   const sky = loaded ? assessment({ sky: loaded }) : null;
-  const errors = done ? [...result.errors] : [];
+  const errors = result ? [...result.errors] : [];
   if (sky && sky.error) errors.push(`počasie: ${sky.error}`);
   const start = plannedDate();
   const until = new Date(start.getTime() + Preflight.HOURS * 3600000);
@@ -518,7 +672,7 @@ function droneQuestion() {
     drone: `Dron: ${droneName()}. Štítok triedy: ${data.cls || "neuvedený"}. Hmotnosť: `
       + `${data.weight ? `${data.weight} g` : "neuvedená"}. Podkategória: ${Preflight.subcategory(data) || "neurčená"}. `
       + `Odolnosť proti vetru: ${limit ? `${limit} km/h` : "neznáma"}.`,
-    weather: sky, verdict: done ? judge(place, result) : null, zonesText: zonesText(place), errors,
+    weather: sky, verdict: judge(place, base), pending: !base.mapOk, zonesText: zonesText(place), errors,
   });
 }
 
@@ -583,7 +737,9 @@ function sendAi(button) {
     navigator.share({ text }).catch((error) => { if (error.name !== "AbortError") copyQuestion(text); });
   } else copyQuestion(text);
   if (topic !== "drone") return;
-  Object.assign(marksFor(currentPlace()), { pending: true, planned: ai.planned || "", at: Date.now() });
+  const checked = checkFor(currentPlace());
+  Object.assign(marksFor(currentPlace()), { pending: true, partial: !(checked && checked.mapOk),
+    planned: ai.planned || "", at: Date.now() });
   saveMarks();
   drawRiskChip();
   const answer = $("#quick-answer");
@@ -660,16 +816,10 @@ document.body.addEventListener("click", (event) => {
     saveMarks();
     drawRisks();
     const result = checkFor(place);
-    const list = button.dataset.ai ? saved.ai : rated((result && result.risks) || saved.app, flyOptions().sub);
+    const found = result && (result.mapOk || result.risks.length) ? result.risks : saved.app;
+    const list = button.dataset.ai ? saved.ai : rated(found, flyOptions().sub);
     const risk = action === "risk-go" && list ? list[Number(button.dataset.index)] : null;
     showRisks(risk);
-  }
-  if (action === "use-wind") {
-    droneForm.wind = button.dataset.wind;
-    remember("drone", droneForm);
-    ai.calc = true;
-    droneRedraw();
-    $("#calc").scrollIntoView({ block: "start" });
   }
   if (action === "answer-apply") applyAnswer($("#ai-answer").value);
   if (action === "answer-paste") {

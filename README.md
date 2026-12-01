@@ -3,7 +3,7 @@
 Appka ukáže, kde stojíš, nakreslí mapu a po ťuknutí opíše, čo je na tom mieste – rovnako ako
 „GPS z klipu“ vo verzii 2.3. Klipy sa nevkladajú. S pripraveným balíkom funguje aj bez signálu.
 
-**Stav: pred odovzdaním nebola spustená ani otestovaná, ani v PC, ani na iPhone.**
+**Stav (verzia 3.4): vyskúšaná v simulovanom prehliadači na PC. Na skutočnom iPhone ju Claude neskúšal.**
 
 ## Čo potrebuješ
 - appku „GPS z klipu“ v `D:\AI\GPS_METADATA` (aspoň raz spustenú)
@@ -81,6 +81,55 @@ Zóny sa berú zo súboru KML Dopravného úradu (letectvo.nsat.sk). Prevedie ic
 appka prestane ukazovať zelenú. V PC sa dá spustiť aj ručne: `python tools/zony.py` a nahrať nový
 `zony_sk.json`.
 
+## PEAK – obzor s vrchmi a vzdialenosťami (od verzie 3.4)
+
+Tlačidlo **PEAK** (vľavo dole) otvorí na celú obrazovku obzor z miesta, kde stojíš: tvar kopcov, názvy vrchov,
+**vzdialenosť od tvojej GPS** (vzdušnou čiarou) a nadmorskú výšku.
+
+1. Pri otvorení povoľ **Pohyb a orientáciu**. Ak appka napíše, že hľadá kompas, drž mobil chvíľu naplocho
+   a potom ho zdvihni pred seba.
+2. Otáčaj sa s mobilom – obzor sa točí s tebou. Ak je posunutý oproti skutočnosti, **potiahni prstom** a dorovnaj ho.
+   Tlačidlo s kompasom vpravo hore dorovnanie zruší; druhým ťuknutím kompas vypneš a otáčaš len prstom.
+3. **Ťukni na názov vrchu alebo na hrebeň:** veľká vzdialenosť, smer, výška, **Na mape** (nakreslí čiaru
+   od teba k miestu) a **Kopírovať GPS**.
+4. Tlačidlo so zoznamom ukáže vrchy v zábere od najbližšieho. **+** a **−** (alebo dva prsty) obzor približujú.
+5. **Zo zeme, 30 m, 50 m, 120 m** – obzor, aký uvidí dron v danej výške nad terénom pod tebou.
+6. **Moja poloha / Miesto v mape** – obzor z miesta, kde stojíš, alebo z posledného ťuknutého miesta
+   (prípadne štartu doletu). **Do 30 / 60 / 120 km** mení dosah.
+
+Prvé otvorenie na novom mieste potrebuje signál a stiahne niekoľko MB (výšky terénu a názvy vrchov). Stiahnuté
+sa pamätá 30 dní, takže na tom istom mieste potom funguje aj bez signálu.
+
+**Je to orientačné.** Výšky terénu majú rozlíšenie desiatky až stovky metrov, budovy a stromy v obzore nie sú,
+pomenované sú iba vrchy, ktoré sú v OpenStreetMap, a popis sa nezobrazí, ak naň pri susedných vrchoch nie je
+miesto (priblíž, alebo otvor zoznam). Nízke kopce sú na obrazovke zvýraznené na výšku (koľkokrát, píše sa dole).
+Kamera s obrazom okolia súčasťou appky nie je. **Na posúdenie prekážok pri lete PEAK nepoužívaj.**
+
+## Vietor v mape (od verzie 3.3)
+
+1. Vyznač dolet dronu (karta miesta → dron → vyznačiť). Zadaj skutočný čas letu, rýchlosť a rezervu batérie.
+2. Dole sa ukáže panel s vetrom: sila, smer odkiaľ fúka, nárazy, odhad pre plánovanú výšku a hodiny **Teraz, +1, +2, +3**.
+3. V mape beží prúdenie vetra. **Modrý tvar** je dolet tam a späť s vetrom, **žltý čiarkovaný** pri nárazoch,
+   slabý bodkovaný kruh je dolet bez vetra. Červený tvar a stav **Neštartuj** znamenajú, že takto neleť.
+4. Tri políčka **Proti, Bokom, Po vetre** ukazujú vzdialenosť, pri koľkých percentách batérie sa otočiť a minúty tam + späť.
+5. **Ťuknutie na miesto:** v karte miesta je vietor v tom bode a koľko batérie stojí prelet tam a späť.
+   Pri oddialenej mape appka ukáže súradnice ťuknutia.
+
+Percentá platia pri štarte s plnou batériou a stálom vetre. Spotreba sa ráta rovnomerne s časom letu; stúpanie,
+chlad, starnutie batérie a turbulencie appka nepočíta. Vzdialenosť tam a späť vychádza proti vetru aj po vetre
+rovnako, líši sa čas cesty tam a späť. Ak predpoveď nepríde, appka to napíše a s vetrom nepočíta (uloženú použije
+najviac 6 hodín). Vlastný nameraný vietor sa dá zadať pri údajoch drona; smer sa potom berie z predpovede.
+
+## Počasie hneď, okolie na pozadí (od verzie 3.2)
+- **Počasie** sa ukáže hneď, ako ho pošle server. Na kontrolu okolia sa nečaká.
+- **Claude** sa môžeš opýtať hneď. Ak okolie ešte chýba, otázka to uvádza a AI nemá napísať, že let je povolený.
+- **Okolie z mapy** sa dopĺňa na pozadí. Appku môžeš ďalej používať; keď sa doplní, dá ti vedieť.
+- Appka sa pýta dvoch mapových serverov (druhého po 5 sekundách) a berie prvú odpoveď. Keď neodpovie
+  žiadny, skúša to znova sama (po 20 s, 45 s, 90 s, 3 min a ďalej po 5 min, spolu 6 pokusov).
+- Stiahnuté okolie sa pamätá 7 dní (najviac 12 miest, do 50 m od pôvodného bodu). Po dni sa pri ďalšom
+  otvorení obnoví na pozadí. **Skontrolovať znova** stiahne čerstvé údaje.
+- Kým okolie nie je overené, miesto nikdy nie je zelené.
+
 ## Kompas (od verzie 3.1)
 
 1. Vyznač dolet dronu (karta miesta → dron → vyznačiť).
@@ -95,7 +144,7 @@ ak je nepresný, pohni mobilom v tvare osmičky. Ak si prístup k senzoru zamiet
 ## Bez signálu
 | Funguje | Nefunguje |
 |---|---|
-| poloha z GPS, mapa z balíka, údaje po ťuknutí, rieka, miesta | satelit a mapa OSM, nové opisy z Wikipédie, miesta mimo balíka |
+| poloha z GPS, mapa z balíka, údaje po ťuknutí, rieka, miesta, PEAK na už navštívenom mieste | satelit a mapa OSM, nové opisy z Wikipédie, miesta mimo balíka |
 
 Opis z Wikipédie, ktorý si už raz otvoril, appka 30 dní používa z pamäte (potom ho obnoví, keď
 je signál; bez signálu ostane starý). Prvé zistenie polohy môže bez signálu trvať dlhšie.
@@ -110,12 +159,19 @@ je signál; bez signálu ostane starý). Prvé zistenie polohy môže bez signá
 - Keď je miesto v balíku, súradnice sa pri hľadaní nikam neposielajú.
 - Mimo balíka sa vodné toky berú z mapových dlaždíc OpenFreeMap (https://openfreemap.org,
   © OpenMapTiles, údaje OpenStreetMap). Služba sa dozvie, ktorý štvorec mapy appka sťahuje.
+- Keď je vyznačený dolet (a pri sprievodcovi preletom), súradnice miesta sa posielajú službe Open-Meteo
+  (https://open-meteo.com), aby prišla predpoveď počasia a vetra.
 - Mimo balíka (so signálom) sa súradnice ťuknutia pošlú službe Overpass (overpass.private.coffee, náhradne overpass-api.de; objekty na mieste vrátane
   vodných tokov) a službe Nominatim (obec). Pravidlá služby Nominatim
  
   (https://operations.osmfoundation.org/policies/nominatim/): najviac 1 požiadavka za sekundu, iba na
   ťuknutie používateľa, odpovede ukladať, uvádzať OpenStreetMap, žiadne hromadné vyhľadávanie.
   Appka to dodržiava; platí to pre každého, kto ju používa.
+- **PEAK** sťahuje výšky terénu zo služby Terrain Tiles (AWS Open Data, s3.amazonaws.com) a názvy vrchov
+  z dlaždíc OpenFreeMap. Obe služby sa dozvedia, ktoré štvorce mapy okolo miesta appka sťahuje.
+- Údaje o výškach: Terrain Tiles (Mapzen, AWS); zdroje a podmienky uvádzania:
+  https://github.com/tilezen/joerd/blob/master/docs/attribution.md (v Európe okrem iného údaje Copernicus EU-DEM
+  a SRTM).
 - Mapa OSM sa riadi pravidlami https://operations.osmfoundation.org/policies/tiles/ (nesmie sa
   hromadne sťahovať dopredu, preto je offline mapa z balíka).
 - Údaje © OpenStreetMap contributors (ODbL), opisy Wikidata a Wikipédia (CC BY-SA).

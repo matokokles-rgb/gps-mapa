@@ -198,6 +198,7 @@ function closeSheet() {
   paintRun += 1;
   pickGroup.clearLayers();
   drawArrows();
+  Wind.untarget();
   $("#sheet").hidden = true;
   $("#sheet").classList.remove("tall");
   document.body.classList.remove("has-sheet");
@@ -212,7 +213,9 @@ function fillSheet(iconName, type, title, where, body, foot, key) {
     + '<button class="icon-button ai-open" data-act="ai" aria-label="Opýtať sa AI">AI</button>'
     + `<button class="icon-button" data-act="close" aria-label="Zavrieť">${icon("close")}</button>`;
   const spot = mode === "here" ? me : pick && pick.latlng;       // pri polozke zo zoznamu je to jej poloha
-  $("#sheet-drone").innerHTML = spot ? droneButton(spot.lat, spot.lon === undefined ? spot.lng : spot.lon) : "";
+  const lon = spot && (spot.lon === undefined ? spot.lng : spot.lon);
+  $("#sheet-drone").innerHTML = spot ? `${droneButton(spot.lat, lon)}<div id="sheet-wind"></div>` : "";
+  if (spot) Wind.card(spot.lat, lon);
   old.innerHTML = body + `<footer class="object-foot">${foot}</footer>`;
   $("#sheet").dataset.shown = key;
   old.scrollTop = scroll;
@@ -233,7 +236,7 @@ const coordsRow = (lat, lon, big) => {
     + `<button class="icon-button" data-act="copy" data-text="${text}" aria-label="Kopírovať súradnice">${icon("copy")}</button></div>`;
 };
 
-const APP_VERSION = "3.1";        // rovnake cislo ako v sw.js
+const APP_VERSION = "3.4";        // rovnake cislo ako v sw.js
 document.querySelectorAll("[data-version]").forEach((box) => { box.textContent = `verzia ${APP_VERSION}`; });
 
 /* Tlacidlo pripnute na karte miesta (neodroluje sa): radius dronu presne z tychto suradnic. */
@@ -541,14 +544,15 @@ function closeAi() {
 const DRONE_FIELDS = [
   ["minutes", "Výdrž batérie (min)", 1, 120],
   ["speed", "Rýchlosť (km/h)", 5, 150],
-  ["wind", "Protivietor (km/h)", 0, 100],
+  ["windOwn", "Vlastný vietor (km/h)", 0, 100],
   ["reserve", "Rezerva batérie (%)", 0, 60],
 ];
 // mine = vlastne vydrze a rychlosti, zvlast pre kazdy dron, bateriu a profil
-const droneForm = { model: "m3p", battery: "", profile: "", minutes: "", speed: "", wind: "0", reserve: "25",
+const droneForm = { model: "m3p", battery: "", profile: "", minutes: "", speed: "", windOwn: "", reserve: "25",
   mine: {}, ...recall("drone") };
+delete droneForm.wind;                     // do 3.2 sa vietor zadaval rucne, teraz je z predpovede
 const droneGroup = L.layerGroup().addTo(map);
-let flight = null;                // vyznaceny radius: {lat, lon, model, radius, minutes, speed, wind, reserve}
+let flight = null;                // vyznaceny dolet: {lat, lon, model, radius (bez vetra), minutes, speed, windOwn, reserve}
 
 const decimal = (value) => String(Math.round(value * 10) / 10).replace(".", ",");
 
@@ -614,6 +618,10 @@ function droneValues() {
   for (const [key, label, low, high] of DRONE_FIELDS) {
     const text = String(droneForm[key]).trim().replace(",", ".");
     const number = Number(text);
+    if (key === "windOwn" && !text) {                    // prazdne = vietor z predpovede
+      values.windOwn = null;
+      continue;
+    }
     if (!text || !(number >= low && number <= high)) {
       return { error: key === "minutes" && !text ? "Zadaj výdrž batérie v minútach."
         : `${label}: zadaj číslo od ${low} do ${high}.` };
@@ -625,7 +633,7 @@ function droneValues() {
 
 /* Najvacsia vzdialenost, z ktorej sa dron vrati. Cesta proti vetru a spat po vetre:
    cas = r/(v-w) + r/(v+w), teda r = cas * (v*v - w*w) / (2*v). Pri bocnom vetre je rezerva vacsia. */
-function droneRange({ minutes, speed, wind, reserve }) {
+function droneRange({ minutes, speed, wind = 0, reserve }) {
   const usable = minutes * (1 - reserve / 100);                  // min vo vzduchu bez rezervy
   if (wind >= speed) return { usable, radius: 0, upwind: 0, downwind: 0 };
   const radius = usable / 60 * (speed * speed - wind * wind) / (2 * speed) * 1000;     // m
@@ -668,39 +676,69 @@ function droneWarnings({ model, battery: id, minutes, speed, wind, reserve }) {
   return list;
 }
 
-/* Co vychadza z udajov vyrobcu pre kazdy profil pri zadanom vetre a rezerve. */
-function droneCompare() {
+/* Co vychadza z udajov vyrobcu pre kazdy profil pri danom vetre (najhorsi smer) a rezerve. */
+function droneCompare(wind) {
   const profiles = droneProfiles(droneForm.model, droneBattery(droneForm.model, droneForm.battery));
-  const [wind, reserve] = [droneForm.wind, droneForm.reserve]
-    .map((text) => (String(text).trim() ? Number(String(text).trim().replace(",", ".")) : NaN));
-  if (!profiles.length || !(wind >= 0 && wind <= 100 && reserve >= 0 && reserve <= 60)) return "";
-  return '<div class="note">Z údajov DJI pri tomto vetre a rezerve:</div><div class="drone-specs">'
+  const text = String(droneForm.reserve).trim();
+  const reserve = text ? Number(text.replace(",", ".")) : NaN;
+  if (!profiles.length || !(reserve >= 0 && reserve <= 60)) return "";
+  const title = wind === null ? "bez vetra" : `pri vetre ${Math.round(wind)} km/h, proti vetru aj po ňom`;
+  return `<div class="note">Z údajov DJI ${title}:</div><div class="drone-specs">`
     + profiles.map((p) => {
-      const { radius } = droneRange({ minutes: p.minutes, speed: p.speed, wind, reserve });
+      const { radius } = droneRange({ minutes: p.minutes, speed: p.speed, wind: wind || 0, reserve });
       return `<span>${esc(p.name)}: ${decimal(p.speed)} km/h, ${decimal(p.minutes)} min</span>`
         + `<b>${radius ? esc(Lookup.formatDistance(radius)) : "nevráti sa"}</b>`;
     }).join("") + "</div>";
+}
+
+/* Vietor pre miesto, pre ktore sa prave pocita. Ak este nepresiel, vysledok sa po prichode prekresli. */
+function droneWind(own) {
+  const place = ai && ai.places[ai.selected];
+  if (!place) return { wind: null, busy: false };
+  return Wind.forPlace(place.lat, place.lon, own, () => {
+    const box = $("#drone-result");
+    if (box) box.innerHTML = droneResult();
+  });
 }
 
 function droneResult() {
   const reset = droneForm.mine[droneKey()] && droneKey() !== "other"
     ? '<div class="actions"><button class="button" data-act="drone-reset">Vrátiť údaje DJI</button></div>' : "";
   const { values, error } = droneValues();
-  if (error) return `<div class="note">${esc(error)}</div>${reset}${droneCompare()}`;
-  const range = droneRange(values);
-  let box = '<div class="drone-result stop"><b>Neštartuj</b><span>Vietor je rovnaký alebo silnejší ako zadaná '
-    + "rýchlosť, dron by sa nemusel vrátiť.</span></div>";
-  if (range.radius) {
-    const turn = values.wind
-      ? `Ak letíš najprv proti vetru, otoč sa najneskôr po <b>${decimal(range.upwind)} min</b>. `
-        + `Ak najprv po vetre, už po <b>${decimal(range.downwind)} min</b>.`
-      : `Otoč sa najneskôr po <b>${decimal(range.upwind)} min</b>.`;
-    box = `<div class="drone-result"><b>Polomer ${esc(Lookup.formatDistance(range.radius))}</b>`
-      + `<span>od štartu, aj s návratom. Let ${decimal(range.usable)} min z ${decimal(values.minutes)}.</span>`
-      + `<span>${turn}</span></div>`;
+  if (error) return `<div class="note">${esc(error)}</div>${reset}${droneCompare(null)}`;
+  const calm = droneRange(values).radius;
+  const { wind, busy } = droneWind(values.windOwn);
+  const far = (metres) => esc(Lookup.formatDistance(metres));
+  let box = `<div class="drone-result"><b>Polomer ${far(calm)}</b>`
+    + `<span>bez vetra, od štartu aj s návratom. Let ${decimal(droneRange(values).usable)} min `
+    + `z ${decimal(values.minutes)}.</span>`
+    + `<span>${busy ? "Zisťujem vietor, doplní sa sám. Vyznačiť môžeš už teraz."
+      : "Vietor som nezistil. Over ho, tento polomer s ním neráta."}</span></div>`;
+  if (wind) {
+    const from = wind.from === null ? null : wind.from;
+    const up = Wind.range(values, wind.speed, from, from || 0);
+    const down = from === null ? null : Wind.range(values, wind.speed, from, from + 180);
+    const cross = from === null ? up : Wind.range(values, wind.speed, from, from + 90);
+    const what = `Vietor ${Math.round(wind.speed)} km/h${from === null ? ", smer neznámy" : ` od ${Wind.side(from)}`}`
+      + `${wind.own ? " (tvoja hodnota)" : " (predpoveď)"}.`;
+    box = `<div class="drone-result stop"><b>Neštartuj</b><span>${what} Je rovnaký alebo silnejší ako rýchlosť `
+      + `letu ${decimal(values.speed)} km/h, dron by sa nemusel vrátiť.</span></div>`;
+    if (up.metres) {
+      const turn = down
+        ? `Ak letíš najprv proti vetru, otoč sa po <b>${decimal(up.out)} min</b> (batéria <b>`
+          + `${Math.round(up.turnPct)} %</b>). Ak po vetre, už po <b>${decimal(down.out)} min</b> (batéria <b>`
+          + `${Math.round(down.turnPct)} %</b>).`
+        : "Smer vetra nepoznám, čísla sú pre najhorší prípad.";
+      const size = cross.metres - up.metres > 15
+        ? `${far(up.metres)} až ${far(cross.metres)}` : far(up.metres);
+      box = `<div class="drone-result"><b>Dolet ${size}</b>`
+        + `<span>${what} Najkratší proti vetru aj po ňom, najdlhší bokom. Bez vetra ${far(calm)}.</span>`
+        + `<span>${turn}</span></div>`;
+    }
   }
-  return box + droneWarnings(values).map((text) => `<div class="note warning">${esc(text)}</div>`).join("")
-    + reset + droneCompare();
+  const notes = droneWarnings({ ...values, wind: wind ? wind.speed : 0 });
+  return box + notes.map((text) => `<div class="note warning">${esc(text)}</div>`).join("")
+    + reset + droneCompare(wind ? wind.speed : null);
 }
 
 /* Karta parametrov vybraneho dronu. */
@@ -743,7 +781,8 @@ function droneCalcHtml() {
     }
   }
   const fields = DRONE_FIELDS.map(([key, label]) => `<label>${esc(label)}<input id="drone-${key}" `
-    + `data-drone="${key}" type="text" inputmode="decimal" autocomplete="off" value="${esc(droneForm[key])}">`
+    + `data-drone="${key}" type="text" inputmode="decimal" autocomplete="off" value="${esc(droneForm[key])}"`
+    + `${key === "windOwn" ? ' placeholder="z predpovede"' : ""}>`
     + "</label>").join("");
   const hint = !battery ? "Pri inom drone zadaj výdrž a rýchlosť sám."
     : "Výdrž je predvyplnená z laboratórneho údaja DJI (bez vetra, do vybitia). Prepíš ju na to, čo tvoja "
@@ -756,8 +795,9 @@ function droneCalcHtml() {
     + `${icon("target")}Vyznačiť dolet na mape</button>`
     + '<div class="note warning">Kruh ukazuje iba výdrž batérie, nie kam smieš letieť. V otvorenej kategórii '
     + "musíš drona stále vidieť a letieť najviac 120 m nad zemou.</div>"
-    + '<div class="note">Ak zadaná rýchlosť už protivietor zahŕňa, nechaj vietor 0. Vietor v m/s vynásob 3,6. '
-    + "Appka neráta chlad, stúpanie, nárazy vetra, terén ani dosah signálu.</div>"
+    + '<div class="note">Vietor appka berie z predpovede pre miesto štartu a tvoju výšku. Vlastný vietor vyplň '
+    + "iba vtedy, keď si ho nameral (m/s vynásob 3,6); smer ostane z predpovede. Rýchlosť letu je rýchlosť voči "
+    + "vzduchu. Appka neráta chlad, stúpanie, terén ani dosah signálu.</div>"
     + droneSpecs();
 }
 
@@ -830,8 +870,13 @@ async function toggleZones() {
 /* Ukaze cely kruh pod oranzovym polom. */
 function showCircle() {
   const chip = $("#drone-chip");
+  const dock = $("#wind-dock");
+  const below = dock.hidden ? 40 : window.innerHeight - dock.getBoundingClientRect().top + 8;
+  const above = chip.offsetTop + chip.offsetHeight + 12;
+  // ked panely zaberu takmer celu obrazovku, kruh sa radsej ciastocne prekryje, nez aby zmizol
+  const fits = window.innerHeight - above - below > 150;
   map.fitBounds(L.latLng(flight.lat, flight.lon).toBounds(flight.radius * 2),
-    { paddingTopLeft: [20, chip.offsetTop + chip.offsetHeight + 12], paddingBottomRight: [20, 40] });
+    { paddingTopLeft: [20, above], paddingBottomRight: [20, fits ? below : 40] });
 }
 
 /* Tuknutie na oranzove pole: dolet od posledneho vyznaceneho miesta. */
@@ -854,6 +899,7 @@ function drawZoneKey(state) {
   const box = $("#zone-key");
   if (!box || !flight) return;
   const again = ' <button class="button" data-act="zone-retry">Skúsiť znova</button>';
+  const auto = state.retry ? " O chvíľu to skúsim sám." : "";
   const notes = [];
   if (state.height > Airspace.OPEN_MAX) {
     notes.push("<em>Výška nad 120 m je v otvorenej kategórii zakázaná.</em>");
@@ -865,10 +911,10 @@ function drawZoneKey(state) {
   }
   if (!state.status.ok) notes.push(`${esc(state.status.text)} Zelenú neukážem.${again}`);
   if (state.loading) notes.push(`Kontrolujem mapu: ${state.done} z ${state.total}. Oranžová = zatiaľ neoverené.`);
-  else if (state.failed) notes.push(`Časť mapy sa nenačítala, ostáva oranžová.${again}`);
+  else if (state.failed) notes.push(`Časť mapy sa nenačítala, ostáva oranžová.${auto}${again}`);
   if (state.extra === "busy") notes.push("Overujem štát, letiská a väznice…");
   if (state.extra === "failed") {
-    notes.push(`<em>Štát, letiská a väznice som neoveril, preto nič nie je zelené.</em>${again}`);
+    notes.push(`<em>Štát, letiská a väznice som neoveril, preto nič nie je zelené.</em>${auto}${again}`);
   }
   if (state.country === "other") notes.push("Miesto nie je na Slovensku, preto nič nie je zelené.");
   else if (state.border) notes.push("Blízko je štátna hranica: pás pri nej a územie za ňou ostávajú oranžové.");
@@ -891,22 +937,24 @@ function drawFlight() {
   if (!flight) {
     Compass.stop();
     Zones.clear();
+    Wind.show();
     return;
   }
   const home = [flight.lat, flight.lon];
   const size = Lookup.formatDistance(flight.radius);
-  L.circle(home, { radius: flight.radius, color: "#fff", weight: 2.5, dashArray: "8 8", fill: false,
+  L.circle(home, { radius: flight.radius, color: "#fff", weight: 1.5, opacity: .75, dashArray: "3 8", fill: false,
     interactive: false }).addTo(droneGroup);
   L.circleMarker(home, { radius: 6, color: "#04131c", weight: 2, fillColor: "#f5b342", fillOpacity: 1,
     interactive: false }).addTo(droneGroup);
   marker([flight.lat + flight.radius / 110540, flight.lon],
-    `<div class="map-label drone-label">dron ${esc(size)}</div>`, [0, 0], [0, 0]).addTo(droneGroup);
-  chip.innerHTML = `${icon("drone")}<div><b>Akčný rádius ${esc(size)}</b><small>${decimal(flight.minutes)} min · `
-    + `${decimal(flight.speed)} km/h · vietor ${decimal(flight.wind)} · rezerva ${decimal(flight.reserve)} %</small></div>`
+    `<div class="map-label drone-label">bez vetra ${esc(size)}</div>`, [0, 0], [0, 0]).addTo(droneGroup);
+  chip.innerHTML = `${icon("drone")}<div><b>Rádius bez vetra ${esc(size)}</b><small>${decimal(flight.minutes)} min · `
+    + `${decimal(flight.speed)} km/h · rezerva ${decimal(flight.reserve)} %</small></div>`
     + '<button class="button" data-act="drone-edit">Upraviť</button>'
     + `<button class="icon-button" data-act="drone-clear" aria-label="Zrušiť rádius">${icon("close")}</button>`
     + '<div id="zone-key" class="zone-key"></div>';
   Zones.show(map, flight, flightOptions(), drawZoneKey);
+  Wind.show();
 }
 
 function markFlight() {
@@ -916,15 +964,15 @@ function markFlight() {
     toast(error);
     return;
   }
-  const { radius } = droneRange(values);
-  if (!radius) {
-    toast("Pri takom vetre sa dron nemusí vrátiť, rádius nevyznačím.");
-    return;
-  }
   const place = ai.places[ai.selected];
-  flight = { ...values, lat: place.lat, lon: place.lon, radius };
+  startFlight(values, place.lat, place.lon);
+}
+
+/* Vyznaci dolet od miesta; okruh bez vetra urcuje oblast farieb, vietor sa kresli dnu. */
+function startFlight(values, lat, lon) {
+  flight = { ...values, lat, lon, radius: droneRange(values).radius };
   remember("flight", flight);
-  markSpot(place.lat, place.lon);
+  markSpot(lat, lon);
   closeSheet();                   // zavrie kartu aj okno AI, nech je vidiet cely kruh
   follow = false;
   updateLocateButton();
@@ -932,12 +980,19 @@ function markFlight() {
   showCircle();
 }
 
+/* Tuknutie na riadok o vetre: dolet rovno odtialto s ulozenym dronom. Bez udajov otvori vypocet. */
+function windFrom(lat, lon) {
+  const { values, error } = droneValues();
+  if (error) openCalc(lat, lon);
+  else startFlight(values, lat, lon);
+}
+
 function editFlight() {
   if (!flight) return;
   Object.assign(droneForm, { model: flight.model, battery: flight.battery || "", profile: flight.profile || "" });
   droneChoose();                                // doplni platnu bateriu a profil aj pre radius z verzie 1.9
   Object.assign(droneForm, { minutes: decimal(flight.minutes), speed: decimal(flight.speed),
-    wind: decimal(flight.wind), reserve: decimal(flight.reserve) });
+    windOwn: flight.windOwn === null ? "" : decimal(flight.windOwn), reserve: decimal(flight.reserve) });
   openCalc(flight.lat, flight.lon);
 }
 
@@ -1398,6 +1453,7 @@ map.on("click", (event) => {
   }
   clickTimer = setTimeout(() => {
     if (map.getZoom() < 14) {
+      if (Wind.tapFar(event.latlng.wrap())) return;       // s doletom na mape aspon prelet k bodu
       toast("Priblíž mapu, aby bolo jasné, na čo ťukáš.");
       return;
     }
@@ -1428,6 +1484,10 @@ document.body.addEventListener("click", async (event) => {
   if (action === "compass-close") Compass.stop();
   if (action === "compass-near") Compass.zoom(1);
   if (action === "compass-far") Compass.zoom(-1);
+  if (action.startsWith("peak")) {
+    if (action === "peak") Compass.stop();
+    Peak.action(action, button);                   // otvorenie musi byt hned po tuknuti, kvoli senzoru
+  }
   if (action === "close") closeSheet();
   if (action === "sights") toggleSights();
   if (action === "sights-retry") reloadSights();
@@ -1442,6 +1502,14 @@ document.body.addEventListener("click", async (event) => {
   if (action === "drone-reset" && ai) droneReset();
   if (action === "drone-edit") editFlight();
   if (action === "drone-here") flightHere();
+  if (action === "wind-here") windFrom(Number(button.dataset.lat), Number(button.dataset.lon));
+  if (action === "wind-hour") Wind.hour(Number(button.dataset.ahead));
+  if (action === "wind-fold") {
+    Wind.fold();
+    if (flight) showCircle();
+  }
+  if (action === "wind-more") Wind.details();
+  if (action === "wind-retry") Wind.retry();
   if (action === "drone-spot") openCalc(Number(button.dataset.lat), Number(button.dataset.lon));
   if (action === "zone-retry") Zones.retry();
   if (action === "zones-all") toggleZones();
@@ -1680,6 +1748,12 @@ async function start() {
   if (!Store.list().length) openPacks();
   const saved = recall("flight");                // radius ostane aj po prepnuti do inej appky
   if (saved && saved.radius > 0 && DRONES[saved.model]) {
+    if (saved.windOwn === undefined) {                    // radius z verzie 3.2 mal vietor zadany rucne
+      delete saved.wind;
+      saved.windOwn = null;
+      saved.radius = droneRange(saved).radius;
+      remember("flight", saved);
+    }
     flight = saved;
     drawFlight();
   }

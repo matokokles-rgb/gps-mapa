@@ -53,17 +53,42 @@ const Preflight = (() => {
   /* ---------- pocasie (Open-Meteo, zadarmo na nekomercne pouzitie) ---------- */
   const HOURLY = ["temperature_2m", "relative_humidity_2m", "precipitation", "precipitation_probability",
     "weather_code", "visibility", "wind_speed_10m", "wind_direction_10m", "wind_gusts_10m", "wind_speed_80m",
-    "wind_speed_120m", "dew_point_2m", "cloud_cover"];
+    "wind_speed_120m", "wind_direction_80m", "wind_direction_120m", "dew_point_2m", "cloud_cover"];
   const CURRENT = ["temperature_2m", "relative_humidity_2m", "precipitation", "weather_code", "wind_speed_10m",
     "wind_direction_10m", "wind_gusts_10m", "dew_point_2m", "cloud_cover"];
 
-  async function weather(lat, lon) {
+  const SKY_NEAR = 500;                       // m: predpoved je pre tak blizke miesta rovnaka
+  const SKY_FRESH = 15 * 60000;
+  const recent = [];                          // posledne predpovede: {lat, lon, promise, data}
+
+  async function download(lat, lon) {
     const query = new URLSearchParams({ latitude: lat.toFixed(5), longitude: lon.toFixed(5),
       current: CURRENT.join(","), hourly: HOURLY.join(","), daily: "sunrise,sunset", wind_speed_unit: "kmh",
       timezone: "auto", forecast_days: "3" });
     const data = await Lookup.getJson(`https://api.open-meteo.com/v1/forecast?${query}`, 15000);
     if (!data.hourly || !data.current) throw new Error("server neposlal údaje o počasí");
+    data.fetched = Date.now();
     return data;
+  }
+
+  /* Predpoved pre miesto. Sprievodca aj vietor v mape sa delia o tu istu; force stiahne novu. */
+  function weather(lat, lon, force) {
+    const index = recent.findIndex((r) => Lookup.distance(r.lat, r.lon, lat, lon) <= SKY_NEAR);
+    const old = recent[index];
+    if (old && (!old.data || (!force && Date.now() - old.data.fetched < SKY_FRESH))) return old.promise;
+    if (old) recent.splice(index, 1);
+    const entry = { lat, lon, data: null };
+    entry.promise = download(lat, lon).then((data) => {
+      entry.data = data;
+      return data;
+    }, (error) => {
+      const at = recent.indexOf(entry);         // chyba sa nepamata, dalsi pokus ide znova na server
+      if (at >= 0) recent.splice(at, 1);
+      throw error;
+    });
+    recent.unshift(entry);
+    recent.splice(8);
+    return entry.promise;
   }
 
   function sky(code) {
@@ -182,7 +207,10 @@ const Preflight = (() => {
   }
 
   /* ---------- rizikove miesta z OpenStreetMap ---------- */
-  const OVERPASS = ["https://overpass.private.coffee/api/interpreter", "https://overpass-api.de/api/interpreter"];
+  const REUSE = 50;                       // m: pri takom posune este plati to iste stiahnute okolie
+  const EXTRA = REUSE + 10;               // o tolko sirsie sa hlada, aby po posune nic nechybalo
+  const KEEP_AREA = 7 * 86400000;         // ulozene okolie plati najviac 7 dni, ako uradne zony
+  const PLACES = 12;                      // kolko miest sa pamata
 
   // iba dolezite objekty; farbu im podla vzdialenosti a podkategorie prideli Airspace.rate
   // typ: [nazov, rada, kolko najblizsich vypisat]
@@ -219,7 +247,7 @@ const Preflight = (() => {
 
   function query(lat, lon, radius) {
     const at = `${lat.toFixed(6)},${lon.toFixed(6)}`;
-    const near = (metres, filter, kind = "nwr") => `${kind}(around:${metres},${at})${filter};`;
+    const near = (metres, filter, kind = "nwr") => `${kind}(around:${metres + EXTRA},${at})${filter};`;
     const dy = (radius + 1000) / 110540;
     const dx = (radius + 1000) / (111320 * Math.cos(lat * Math.PI / 180));
     const box = [lat - dy, lon - dx, lat + dy, lon + dx].map((n) => n.toFixed(5)).join(",");
@@ -287,7 +315,8 @@ const Preflight = (() => {
 
   const AREA_TYPES = ["airfield", "military", "protected", "prison", "crowd", "built", "house"];
 
-  function fromElements(elements, lat, lon) {
+  /* moved = o kolko metrov je miesto dalej od bodu, pre ktory sa okolie stahovalo */
+  function fromElements(elements, lat, lon, moved = 0) {
     const found = [];
     const areas = elements.filter((e) => e.type === "area" && e.tags);
     elements.forEach((element) => {
@@ -297,7 +326,8 @@ const Preflight = (() => {
       const lines = linesOf(element);
       const close = nearest(lat, lon, lines);
       if (!close) return;
-      const within = AREA_TYPES.includes(type) && inside(lat, lon, lines);
+      // po posune sa pri samej hranici plochy rata radsej s tym, ze start je vnutri
+      const within = AREA_TYPES.includes(type) && (inside(lat, lon, lines) || (moved > 1 && close.metres <= moved + 5));
       found.push({ type, code: element.tags.icao, name: element.tags["name:sk"] || element.tags.name || "", inside: within,
         metres: within ? 0 : close.metres, lat: close.point[0], lon: close.point[1], lines });
     });
@@ -350,38 +380,53 @@ const Preflight = (() => {
     });
   }
 
-  /* Rizikove miesta, stat a hranica. Chyba servera sa nezamlci: vrati sa v errors a mapOk = false.
-     Letiska zo zoznamu sa pridaju iba vtedy, ked uradne zony chybaju. */
-  async function hazards(lat, lon, radius) {
-    await Airspace.load();
+  /* Stiahnute prvky z mapy prepocitane pre miesto startu. source = {lat, lon, elements} alebo null, ked
+     okolie este nemame. Letiska zo zoznamu sa pridaju iba vtedy, ked uradne zony chybaju. */
+  function read(source, lat, lon, radius) {
     const items = Airspace.zones().length ? [] : airports(lat, lon, radius);
-    const errors = [];
-    const data = query(lat, lon, radius);
-    let failure = null;
     let country = "";
     let border = false;
-    for (const server of OVERPASS) {
-      try {
-        const answer = await Lookup.getJson(`${server}?${new URLSearchParams({ data })}`, 30000);
-        if (answer.remark) throw new Error("server je preťažený");
-        const elements = answer.elements || [];
-        items.push(...fromElements(elements, lat, lon));
-        country = elements.some((e) => e.type === "area" && e.tags && e.tags["ISO3166-1"] === "SK") ? "SK" : "other";
-        border = elements.some((e) => e.type === "way" && e.tags && e.tags.admin_level === "2"
-          && e.tags.boundary === "administrative");
-        failure = null;
-        break;
-      } catch (error) {
-        failure = error;
-      }
+    if (source) {
+      const { elements } = source;
+      items.push(...fromElements(elements, lat, lon, Lookup.distance(source.lat, source.lon, lat, lon)));
+      country = elements.some((e) => e.type === "area" && e.tags && e.tags["ISO3166-1"] === "SK") ? "SK" : "other";
+      border = elements.some((e) => e.type === "way" && e.tags && e.tags.admin_level === "2"
+        && e.tags.boundary === "administrative");
     }
-    if (failure) errors.push(`Okolie z mapy (zástavbu, letiská, chránené územia, štát) som neskontroloval: ${failure.message}.`);
     items.sort((a, b) => a.metres - b.metres);
-    return { items, errors, mapOk: !failure, country, border };
+    return { items, country, border };
+  }
+
+  const usable = (entry) => Date.now() - entry.time < KEEP_AREA;
+  const sameSpot = (entry, lat, lon) => Lookup.distance(entry.lat, entry.lon, lat, lon) <= REUSE;
+
+  /* Ulozene okolie pre toto miesto {lat, lon, radius, time, elements} alebo null. */
+  async function savedSurroundings(lat, lon, radius) {
+    const list = (await Store.saved("okolie1")) || [];
+    return list.filter((e) => usable(e) && e.radius >= radius - 500 && sameSpot(e, lat, lon))
+      .sort((a, b) => b.time - a.time)[0] || null;
+  }
+
+  let saving = Promise.resolve();
+
+  function keep(entry) {
+    saving = saving.then(async () => {
+      const list = ((await Store.saved("okolie1")) || [])
+        .filter((e) => usable(e) && !(sameSpot(e, entry.lat, entry.lon) && e.radius <= entry.radius));
+      await Store.save("okolie1", [entry, ...list].slice(0, PLACES));
+    }).catch(() => {});
+  }
+
+  /* Stiahne okolie miesta. Pri chybe oboch serverov vyhodi vynimku. */
+  async function fetchSurroundings(lat, lon, radius, signal) {
+    const answer = await Lookup.overpass(query(lat, lon, radius), { signal });
+    const entry = { lat, lon, radius, time: Date.now(), elements: answer.elements || [] };
+    keep(entry);
+    return entry;
   }
 
   /* ---------- otazka pre AI ---------- */
-  const INSTRUCTIONS = `Si rýchly poradca pilota drona. Odpovedz hneď. Nehľadaj na webe, nepoužívaj nástroje ani zoznam úloh. Použi iba údaje z appky nižšie. Nič si nevymýšľaj. Ak údaj chýba, napíš "chýba".
+  const INSTRUCTIONS = `Si rýchly poradca pilota drona. Odpovedz hneď. Nehľadaj na webe, nepoužívaj nástroje ani zoznam úloh. Nič neoveruj ani nedohľadávaj. Použi iba údaje z appky nižšie. Nič si nevymýšľaj. Ak údaj chýba, napíš "chýba".
 
 Farby: ČERVENÁ = zákaz alebo len s povolením. ZELENÁ = povolené za bežných pravidiel. ORANŽOVÁ = neisté. Verdikt appky smieš iba sprísniť, nikdy uvoľniť. Ak si nie si istý, napíš NEISTÉ.
 
@@ -394,7 +439,8 @@ ZÓNY: úradné zóny a rizikové miesta z údajov (NOTAM neoverený)
 POZOR: jedna najdôležitejšia vec pred štartom`;
 
   /* verdict = vysledok Airspace.verdict alebo null, ked kontrola este nebezala; zonesText = stav uradnych zon */
-  function prompt({ now, planned, until, place, height, drone, weather: sky_, verdict, zonesText, errors }) {
+  /* pending = okolie sa este zistuje na pozadi */
+  function prompt({ now, planned, until, place, height, drone, weather: sky_, verdict, pending, zonesText, errors }) {
     const lines = [INSTRUCTIONS, "", "MÔJ LET",
       `Teraz je ${now}. Zaujíma ma čas od ${planned} do ${until}.`,
       `Miesto štartu: GPS ${place.lat.toFixed(6)}, ${place.lon.toFixed(6)}`
@@ -411,6 +457,9 @@ POZOR: jedna najdôležitejšia vec pred štartom`;
       lines.push("VERDIKT APPKY: ORANŽOVÁ, kontrola okolia ešte neprebehla. Napíš to v riadku ZÓNY.");
     } else {
       lines.push(`VERDIKT APPKY: ${verdict.title}`);
+      if (pending) {
+        lines.push("OKOLIE NA MAPE: appka ho ešte nemá. V riadku ZÓNY to napíš a nepíš, že je let povolený.");
+      }
       verdict.red.slice(0, 8).forEach((r) => lines.push(`- červená: ${r.title}. ${r.text}`.slice(0, 300)));
       verdict.orange.slice(0, 8).forEach((r) => lines.push(`- oranžová: ${r.title}. ${r.text}`.slice(0, 300)));
       if (!verdict.red.length && !verdict.orange.length) {
@@ -451,6 +500,6 @@ POZOR: jedna najdôležitejšia vec pred štartom`;
     return { items, verdict, skipped };
   }
 
-  return { AIRPORTS, HOURS, subcategory, documents, weather, kpList, assess, airports, hazards, prompt, parse,
-    stamp };
+  return { AIRPORTS, HOURS, REUSE, subcategory, documents, weather, kpList, assess, airports, read, savedSurroundings,
+    fetchSurroundings, prompt, parse, stamp };
 })();

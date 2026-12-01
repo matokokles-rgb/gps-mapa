@@ -461,9 +461,12 @@ const Lookup = (() => {
   }
 
   /* ---------- internet ---------- */
-  async function getJson(url, limit = 12000) {
+  async function getJson(url, limit = 12000, signal) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), limit);
+    const cancel = () => controller.abort();
+    if (signal && signal.aborted) cancel();
+    else if (signal) signal.addEventListener("abort", cancel, { once: true });
     try {
       const response = await fetch(url, { signal: controller.signal });
       if (!response.ok) throw new Error(`server odpovedal chybou ${response.status}`);
@@ -473,7 +476,55 @@ const Lookup = (() => {
       throw error;
     } finally {
       clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", cancel);
     }
+  }
+
+  let quickest = 0;                 // server, ktory odpovedal naposledy, sa nabuduce skusi prvy
+
+  /* Dotaz na Overpass bez cakania v rade: ked prvy server do `hedge` ms neodpovie (alebo zlyha),
+     spyta sa aj dalsieho. Plati prva uplna odpoved, ostatne poziadavky sa zrusia. */
+  function overpass(data, { limit = 30000, hedge = 5000, signal } = {}) {
+    const params = new URLSearchParams({ data });
+    const order = OVERPASS.map((server, i) => (quickest + i) % OVERPASS.length);
+    return new Promise((resolve, reject) => {
+      const stop = new AbortController();
+      let next = 0;
+      let running = 0;
+      let done = false;
+      let timer = null;
+      const finish = (act, value) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (signal) signal.removeEventListener("abort", cancel);
+        stop.abort();
+        act(value);
+      };
+      const cancel = () => finish(reject, new Error("zrušené"));
+      const start = () => {
+        clearTimeout(timer);
+        if (done || next >= order.length) return;
+        const index = order[next++];
+        running += 1;
+        if (next < order.length) timer = setTimeout(start, hedge);
+        getJson(`${OVERPASS[index]}?${params}`, limit, stop.signal).then((answer) => {
+          if (answer.remark) throw new Error("server je preťažený");   // neuplna odpoved neplati
+          if (!done) quickest = index;
+          finish(resolve, answer);
+        }).catch((error) => {
+          running -= 1;
+          if (next < order.length) start();
+          else if (!running) finish(reject, error);
+        });
+      };
+      if (signal && signal.aborted) {
+        cancel();
+        return;
+      }
+      if (signal) signal.addEventListener("abort", cancel, { once: true });
+      start();
+    });
   }
 
   let queue = Promise.resolve();
@@ -668,7 +719,7 @@ const Lookup = (() => {
         }
         found.push({ layer: name, className: properties.class, subclass: properties.subclass,
           name: properties["name:sk"] || properties.name || null, level: properties.admin_level,
-          maritime: properties.maritime, lines });
+          maritime: properties.maritime, ele: properties.ele, rank: properties.rank, lines });
       });
     });
     return found;
@@ -937,5 +988,5 @@ const Lookup = (() => {
   }
 
   return { details, nearby, rivers, quick, wiki, classify, distance, formatDistance,
-    direction, nearestOnLine, detailsOf, getJson, loadTile, tileNumbers };
+    direction, nearestOnLine, detailsOf, getJson, overpass, loadTile, tileNumbers };
 })();
