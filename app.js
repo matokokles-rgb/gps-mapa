@@ -46,6 +46,7 @@ let activeLayer = null;
 
 const outlineGroup = L.layerGroup().addTo(map);
 const labelGroup = L.layerGroup().addTo(map);
+const waterGroup = L.layerGroup().addTo(map);
 const riverGroup = L.layerGroup().addTo(map);
 const arrowGroup = L.layerGroup().addTo(map);
 const pickGroup = L.layerGroup().addTo(map);
@@ -159,6 +160,7 @@ function onFix(position) {
   if (mode === "here" && (!shown || Lookup.distance(shown.lat, shown.lon, me.lat, me.lon) > 5
     || Math.abs(shown.accuracy - me.accuracy) > 5)) renderHere();
   if (mode === "here" || showRiver) refreshHere(false);
+  if (showRiver) refreshWater(false);
 }
 
 function onGpsError(error) {
@@ -236,7 +238,7 @@ const coordsRow = (lat, lon, big) => {
     + `<button class="icon-button" data-act="copy" data-text="${text}" aria-label="Kopírovať súradnice">${icon("copy")}</button></div>`;
 };
 
-const APP_VERSION = "3.5";        // rovnake cislo ako v sw.js
+const APP_VERSION = "3.6";        // rovnake cislo ako v sw.js
 document.querySelectorAll("[data-version]").forEach((box) => { box.textContent = `verzia ${APP_VERSION}`; });
 
 /* Tlacidlo pripnute na karte miesta (neodroluje sa): radius dronu presne z tychto suradnic. */
@@ -1233,10 +1235,10 @@ let showRiver = false;
 
 async function refreshHere(force) {
   if (!me || hereBusy) return;
-  if (!force && here && Lookup.distance(here.lat, here.lon, me.lat, me.lon) < (here.online ? 200 : 30)) return;
+  if (!force && here && Lookup.distance(here.lat, here.lon, me.lat, me.lon) < 30) return;
   hereBusy = true;
   const next = { lat: me.lat, lon: me.lon, pack: Store.packAt(me.lat, me.lon),
-    spot: null, places: [], river: null, closer: null, error: "", online: false };
+    spot: null, places: [], river: null, closer: null, error: "" };
   try {
     if (next.pack) {
       next.spot = await Lookup.details(next.pack, next.lat, next.lon);
@@ -1248,25 +1250,107 @@ async function refreshHere(force) {
   } catch (error) {
     next.error = error.message;
   }
-  if (!next.pack && showRiver) {                  // bez balika sa rieka hlada cez internet
-    try {
-      const rivers = await Lookup.riversOnline(next.lat, next.lon);
-      next.river = rivers.main;
-      next.closer = rivers.closer;
-      next.online = true;
-    } catch (error) {
-      next.error = `rieku sa nepodarilo načítať (${error.message})`;
-    }
-  }
   here = next;
   hereBusy = false;
   drawRiver();
   if (mode === "here") renderHere();
-  if (force && showRiver && !next.pack) {
-    if (next.error) toast(`Rieka: ${next.error}`);
-    else if (!next.river) toast("V okolí 10 km nie je pomenovaná rieka ani potok.");
-    else toast(`Rieka: ${next.river.name}, ${next.river.distance_text}`);
+}
+
+/* ================= voda v okoli (modra vrstva, nazvy, vzdialenost) ================= */
+let water = null;                 // {lat, lon, items} voda okolo mojej polohy
+let waterBusy = false;
+const WATER_NEAR = 1500;          // najprv hlada blizko, potom sirsie
+const WATER_FAR = 4000;
+
+/* Popisy dostane najblizsia voda, najblizsia pomenovana a najblizsi tok (rieka, potok), najviac 4. */
+function waterPicks(items) {
+  const picks = items.slice(0, 2);
+  [(item) => item.name, (item) => item.type === "line" || item.className === "river"].forEach((wanted) => {
+    const more = items.find((item) => wanted(item) && !picks.includes(item));
+    if (more && !picks.some(wanted)) picks.push(more);
+  });
+  return picks;
+}
+
+/* Nazvy a vzdialenosti pridavaju iba najblizsie plochy alebo toky (waterPicks). */
+function drawWater() {
+  waterGroup.clearLayers();
+  if (!showRiver || !water) return;
+  const from = [water.lat, water.lon];
+  water.items.forEach((item) => {
+    if (item.type === "polygon") {
+      item.lines.forEach((ring) => L.polygon(ring, { stroke: false, fillColor: "#1f9bff", fillOpacity: .34,
+        interactive: false }).addTo(waterGroup));
+      item.lines.forEach((ring) => L.polyline(ring, { color: "#6fcbff", weight: 1.2, opacity: .7,
+        interactive: false }).addTo(waterGroup));
+    } else {
+      item.lines.forEach((line) => {
+        L.polyline(line, { color: "#1f9bff", weight: 14, opacity: .22, interactive: false }).addTo(waterGroup);
+        L.polyline(line, { color: "#4cc3ff", weight: 3, opacity: .9, interactive: false }).addTo(waterGroup);
+      });
+    }
+  });
+  waterPicks(water.items).forEach((item) => {
+    const title = item.name || `${item.kind} (bez názvu)`;
+    if (item.inside) {
+      marker(from, `<div class="map-label river-label">Si na vode: ${esc(title)}</div>`, [0, 0], [0, 0])
+        .addTo(waterGroup);
+      return;
+    }
+    L.polyline([from, item.point], { color: "#fff", weight: 2, opacity: .9, dashArray: "3 6",
+      interactive: false }).addTo(waterGroup);
+    L.circleMarker(item.point, { radius: 4, color: "#fff", weight: 2, fillColor: "#1f9bff", fillOpacity: 1,
+      interactive: false }).addTo(waterGroup);
+    marker(item.point, `<div class="map-label river-label">${esc(title)}</div>`, [0, 0], [0, 0])
+      .addTo(waterGroup);
+    const middle = [(from[0] + item.point[0]) / 2, (from[1] + item.point[1]) / 2];
+    marker(middle, `<div class="map-label water-dist">${esc(Lookup.formatDistance(item.metres))}</div>`,
+      [0, 0], [0, 0]).addTo(waterGroup);
+  });
+}
+
+/* Stiahne vodu okolo GPS z internetu. force = po ťuknutí na tlačidlo: ukáže hlásenie a priblíži mapu. */
+async function refreshWater(force) {
+  if (!me || waterBusy) return;
+  if (!force && water && Lookup.distance(water.lat, water.lon, me.lat, me.lon) < 100) return;
+  waterBusy = true;
+  const [lat, lon] = [me.lat, me.lon];
+  let error = "";
+  let items = [];
+  try {
+    items = await Lookup.waterMap(lat, lon, WATER_NEAR);
+    if (showRiver && items.length) {                     // blizke plochy hned, siroke okolie dobehne
+      water = { lat, lon, items };
+      drawWater();
+    }
+    try {
+      items = await Lookup.waterMap(lat, lon, WATER_FAR);
+    } catch (problem) {
+      if (!items.length) throw problem;
+    }
+  } catch (problem) {
+    error = problem.message;
   }
+  waterBusy = false;
+  if (!showRiver) return;
+  if (error) {
+    if (force) toast(`Vodu sa nepodarilo načítať (${error}).`);
+    return;
+  }
+  water = { lat, lon, items };
+  drawWater();
+  if (!force) return;
+  const first = items[0];
+  if (!first) {
+    toast("V okolí 4 km som nenašiel vodu.");
+    return;
+  }
+  const name = first.name ? `${first.kind} ${first.name}` : `${first.kind} (bez názvu)`;
+  const named = !first.name && items.find((item) => item.name);
+  const more = named ? `; pomenované: ${named.name}, ${Lookup.formatDistance(named.metres)}` : "";
+  toast(first.inside ? `Si na vode: ${name}` : `Najbližšie: ${name}, ${Lookup.formatDistance(first.metres)}${more}`);
+  const near = waterPicks(items).filter((item) => !item.inside).map((item) => item.point);
+  fit([[lat, lon], ...near], 17);
 }
 
 function drawRiverLine(river, main, group = riverGroup) {
@@ -1286,6 +1370,7 @@ function drawRiver() {
     if (here.closer) drawRiverLine(here.closer, false);
   }
   $("#river-button").classList.toggle("active", showRiver);
+  drawWater();
   drawArrows();
 }
 
@@ -1621,15 +1706,16 @@ $("#river-button").addEventListener("click", () => {
   showRiver = !showRiver;
   drawRiver();
   if (!showRiver) {
-    toast("Rieka vypnutá.");
+    toast("Voda v mape vypnutá.");
     return;
   }
   if (!me) {
-    toast("Rieku ukážem, keď budem poznať tvoju polohu.");
+    toast("Vodu ukážem, keď budem poznať tvoju polohu.");
     return;
   }
-  toast(Store.packAt(me.lat, me.lon) ? "Hľadám rieku…" : "Hľadám rieku cez internet…");
+  toast("Hľadám najbližšiu vodu cez internet…");
   refreshHere(true);
+  refreshWater(true);
 });
 
 $("#here-button").addEventListener("click", () => {

@@ -465,23 +465,6 @@ const Lookup = (() => {
     return chooseRivers(lat, lon, groups);
   }
 
-  /* To iste bez offline balika: pomenovane toky z internetu (Overpass). */
-  async function riversOnline(lat, lon) {
-    const query = `[out:json][timeout:25];(way(around:${RIVER_RADIUS},${lat},${lon})["waterway"="river"]["name"];`
-      + `way(around:${STREAM_RADIUS},${lat},${lon})["waterway"~"^(stream|canal)$"]["name"];);out geom tags;`;
-    const answer = await overpass(query, { limit: 30000 });
-    const groups = new Map();
-    (answer.elements || []).forEach((element) => {
-      if (!element.geometry || !element.tags || !KIND_NAMES[element.tags.waterway]) return;
-      const kind = element.tags.waterway;
-      const name = element.tags.name;
-      const key = `${kind}|${name}`;
-      if (!groups.has(key)) groups.set(key, { kind, name, lines: [] });
-      groups.get(key).lines.push(element.geometry.map((point) => [point.lat, point.lon]));
-    });
-    return chooseRivers(lat, lon, groups);
-  }
-
   /* ---------- internet ---------- */
   async function getJson(url, limit = 12000, signal) {
     const controller = new AbortController();
@@ -896,6 +879,63 @@ const Lookup = (() => {
     return addFlow(items, records, lat, lon);
   }
 
+  /* Cela voda v okoli bodu pre vrstvu v mape: toky aj plochy, aj s nazvom, najblizsia prva.
+     Kazda polozka: {name, kind, type, lines, metres, point (najblizsi bod vody), inside}. */
+  const WATER_KINDS = { river: "rieka", stream: "potok", canal: "kanál", ditch: "priekopa", drain: "odvodňovací kanál" };
+  const STILL_KINDS = { lake: "jazero", pond: "rybník", reservoir: "nádrž", river: "rieka", basin: "nádrž",
+    ocean: "more", sea: "more" };
+
+  async function waterMap(lat, lon, reach) {
+    const features = await tilesAround(lat, lon, reach);
+    const items = [];
+    const streams = new Map();
+    features.filter((f) => f.layer === "waterway" && (f.name || !["ditch", "drain"].includes(f.className)))
+      .forEach((f) => {
+        const key = `${f.className}|${f.name || ""}`;
+        if (!streams.has(key)) {
+          streams.set(key, { name: f.name || null, kind: WATER_KINDS[f.className] || "vodný tok",
+            className: f.className, type: "line", lines: [] });
+        }
+        streams.get(key).lines.push(...f.lines);
+      });
+    items.push(...streams.values());
+
+    const within = ([y, x], ring) => insideRings(y, x, [ring]);
+    const touch = (a, b) => a.some((p) => within(p, b)) || b.some((p) => within(p, a));
+    let rest = features.filter((f) => f.layer === "water" && f.className !== "swimming_pool")
+      .flatMap((f) => f.lines.map((ring) => ({ ring, kind: f.className })));
+    while (rest.length) {
+      const lake = [rest.shift()];
+      for (let i = 0; i < lake.length; i++) {
+        const joined = rest.filter((other) => touch(other.ring, lake[i].ring));
+        lake.push(...joined);
+        rest = rest.filter((other) => !joined.includes(other));
+      }
+      const lines = lake.map((part) => part.ring);
+      const label = features.find((f) => f.layer === "water_name" && f.name
+        && f.lines.some((line) => line.some((p) => lines.some((ring) => within(p, ring)))));
+      const className = (lake.find((part) => part.kind !== "river") || lake[0]).kind;
+      let name = label ? label.name : null;
+      if (!name && className === "river") {            // siroka rieka: nazov ma jej osova ciara
+        const axis = [...streams.values()].find((s) => s.name && s.className === "river"
+          && s.lines.some((line) => line.some((p) => lines.some((ring) => within(p, ring)))));
+        if (axis) name = axis.name;
+      }
+      items.push({ name, kind: STILL_KINDS[className] || "vodná plocha", className, type: "polygon", lines });
+    }
+
+    return items.map((w) => {
+      let best = null;
+      w.lines.forEach((line) => {
+        const found = nearestOnLine(lat, lon, line);
+        if (found && (!best || found.metres < best.metres)) best = found;
+      });
+      if (!best) return null;
+      const inside = w.type === "polygon" && insideRings(lat, lon, w.lines);
+      return { ...w, inside, metres: inside ? 0 : best.metres, point: best.point };
+    }).filter(Boolean).sort((a, b) => a.metres - b.metres);
+  }
+
   /* Z internetu: voda z dlazdic, ostatne objekty z Overpass, obec z Nominatim. */
   async function quick(lat, lon, wanted) {
     const [water, town] = await Promise.allSettled(
@@ -1009,6 +1049,6 @@ const Lookup = (() => {
     };
   }
 
-  return { details, nearby, rivers, riversOnline, quick, wiki, classify, distance, formatDistance,
+  return { details, nearby, rivers, waterMap, quick, wiki, classify, distance, formatDistance,
     direction, nearestOnLine, detailsOf, getJson, overpass, loadTile, tileNumbers };
 })();
