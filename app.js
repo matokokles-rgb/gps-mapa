@@ -237,7 +237,7 @@ const coordsRow = (lat, lon, big) => {
     + `<button class="icon-button" data-act="copy" data-text="${text}" aria-label="Kopírovať súradnice">${icon("copy")}</button></div>`;
 };
 
-const APP_VERSION = "3.8";        // rovnake cislo ako v sw.js
+const APP_VERSION = "3.9";        // rovnake cislo ako v sw.js
 document.querySelectorAll("[data-version]").forEach((box) => { box.textContent = `verzia ${APP_VERSION}`; });
 
 /* Tlacidlo pripnute na karte miesta (neodroluje sa): radius dronu presne z tychto suradnic. */
@@ -1853,8 +1853,21 @@ document.addEventListener("visibilitychange", () => {
 
 /* Uvodna obrazovka zmizne sama (app.css), tuknutim hned. */
 const splash = $("#splash");
-splash.addEventListener("click", () => splash.remove());
-splash.addEventListener("animationend", () => splash.remove());
+const needsSensorAsk = window.DeviceOrientationEvent && typeof window.DeviceOrientationEvent.requestPermission === "function";
+if (needsSensorAsk) {
+  // iPhone: povolenie senzora smeru sa da vyziadat len po tuknuti, preto uvodna obrazovka pocka na tlacidlo
+  splash.classList.add("ask");
+  splash.insertAdjacentHTML("beforeend", '<div class="splash-ask"><b>Aktivujem kompas v mobile</b>'
+    + '<small>iPhone sa teraz spýta na pohyb a orientáciu. Ťukni na Povoliť, aby fungoval kompas a smer vetra.</small>'
+    + '<button class="button full" id="splash-go">Pokračovať</button></div>');
+  $("#splash-go").addEventListener("click", () => {
+    const done = () => splash.remove();
+    try { window.DeviceOrientationEvent.requestPermission().then(done, done); } catch (error) { done(); }
+  });
+} else {
+  splash.addEventListener("click", () => splash.remove());
+  splash.addEventListener("animationend", () => splash.remove());
+}
 
 /* ================= aktualizacia appky ================= */
 /* Je verzia a vyssia ako b? "2.10" je vyssia ako "2.9". */
