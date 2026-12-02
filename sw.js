@@ -2,7 +2,7 @@
 // Po kazdej uprave suborov appky treba zvysit cislo vo VERSION aj APP_VERSION v app.js a prepisat NOTES.
 "use strict";
 
-const VERSION = "gps-mapa-3.9";
+const VERSION = "gps-mapa-3.10";
 const NOTES = [                    // text pre okno s upozornenim na tuto verziu
   "Pri štarte appka najprv ukáže okno Aktivujem kompas v mobile; po Pokračovať sa iPhone raz spýta na povolenie senzora smeru.",
   "Krížik v hornom okne Rádius len skryje okno (kruh, vietor a zóny ostanú). Ťuknutím na pole s vetrom sa okno vráti. Rádius zrušíš v Podrobnostiach vetra.",
