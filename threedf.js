@@ -7,7 +7,7 @@
   var VERSION = '1.0';
   var BASE = (document.currentScript && document.currentScript.src) ? document.currentScript.src.replace(/[^\/]*$/, '') : './';
   var THREE = null, ui = null, st = null;
-  var OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+  var OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.openstreetmap.fr/api/interpreter'];
   var DEG = Math.PI / 180;
 
   /* ---------- pomocné funkcie ---------- */
@@ -121,24 +121,31 @@
     var urls = OVERPASS.map(function (h) { return h + '?data=' + encodeURIComponent(q); });
     var cache = null; try { cache = await caches.open('tdf-v1'); } catch (e) {}
     if (cache) { try { var hit = await cache.match(urls[0]); if (hit) return await hit.json(); } catch (e) {} }
-    var ctrls = [], t0 = Date.now(), tick = setInterval(function () { if (st) setStatus('bld', label + '… ' + Math.round((Date.now() - t0) / 1000) + ' s'); }, 1000);
+    var ctrls = [], t0 = Date.now(), tick = setInterval(function () { setStatus('bld', label + '… ' + Math.round((Date.now() - t0) / 1000) + ' s'); }, 1000);
     try {
-      var json = await new Promise(function (resolve, reject) {
+      var win = await new Promise(function (resolve, reject) {
         var left = urls.length, errs = [];
         urls.forEach(function (u, i) {
           var c = new AbortController(); ctrls.push(c);
-          var to = setTimeout(function () { c.abort(); }, 28000);
+          var to = setTimeout(function () { c.abort(); }, 28000), host = OVERPASS[i].split('/')[2];
           fetch(u, { signal: c.signal }).then(function (r) {
-            if (!r.ok) throw new Error(OVERPASS[i].split('/')[2] + ' ' + r.status);
-            return r.clone().json().then(function (j) { if (cache && i >= 0) { try { cache.put(urls[0], r); } catch (e) {} } return j; });
-          }).then(function (j) { clearTimeout(to); resolve(j); }, function (e) {
-            clearTimeout(to); errs.push(e.name === 'AbortError' ? OVERPASS[i].split('/')[2] + ' casovy limit' : e.message);
+            if (!r.ok) throw new Error(host + ' ' + r.status);
+            return r.text().then(function (t) {
+              var j = JSON.parse(t);
+              // Overpass vracia pri preťažení aj "200 OK" s prázdnym zoznamom a poznámkou – to je chyba, nie "0 domov"
+              if (j.remark && /error|timed out|out of memory/i.test(j.remark) && !(j.elements && j.elements.length)) throw new Error(host + ': ' + j.remark.slice(0, 60));
+              return { j: j, text: t, i: i };
+            });
+          }).then(function (w) { clearTimeout(to); resolve(w); }, function (e) {
+            clearTimeout(to); errs.push(e.name === 'AbortError' ? host + ' casovy limit' : (e.message || String(e)));
             if (--left === 0) reject(new Error(errs.join('; ')));
           });
         });
       });
-      return json;
-    } finally { clearInterval(tick); ctrls.forEach(function (c) { try { c.abort(); } catch (e) {} }); }
+      ctrls.forEach(function (c, i) { if (i !== win.i) { try { c.abort(); } catch (e) {} } });
+      if (cache && !(win.j.remark && /error|timed out/i.test(win.j.remark))) { try { await cache.put(urls[0], new Response(win.text, { headers: { 'content-type': 'application/json' } })); } catch (e) {} }
+      return win.j;
+    } finally { clearInterval(tick); }
   }
   function ringsFrom(j, out) {
     (j.elements || []).forEach(function (el) {
@@ -157,7 +164,7 @@
     // 1. rychlo: iba samostatne budovy (ways)
     var j = await overpass('[out:json][timeout:25];way["building"](' + bb + ');out geom 6000;', 'domy');
     ringsFrom(j, rings); st.bData = rings.slice(); buildBuildings();
-    setStatus('bld', st.buildings.length + ' domov ✓');
+    setStatus('bld', st.buildings.length ? st.buildings.length + ' domov ✓' : 'v OSM tu nie su ziadne domy');
     // 2. na pozadi: velke budovy zapisane ako relacie (doplnia sa, ak sa podari)
     overpass('[out:json][timeout:25];relation["building"](' + bb + ');out geom 1500;', 'velke budovy').then(function (j2) {
       if (!st) return; var more = []; ringsFrom(j2, more);
