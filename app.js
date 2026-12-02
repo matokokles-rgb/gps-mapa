@@ -236,7 +236,7 @@ const coordsRow = (lat, lon, big) => {
     + `<button class="icon-button" data-act="copy" data-text="${text}" aria-label="Kopírovať súradnice">${icon("copy")}</button></div>`;
 };
 
-const APP_VERSION = "3.4";        // rovnake cislo ako v sw.js
+const APP_VERSION = "3.5";        // rovnake cislo ako v sw.js
 document.querySelectorAll("[data-version]").forEach((box) => { box.textContent = `verzia ${APP_VERSION}`; });
 
 /* Tlacidlo pripnute na karte miesta (neodroluje sa): radius dronu presne z tychto suradnic. */
@@ -1233,10 +1233,10 @@ let showRiver = false;
 
 async function refreshHere(force) {
   if (!me || hereBusy) return;
-  if (!force && here && Lookup.distance(here.lat, here.lon, me.lat, me.lon) < 30) return;
+  if (!force && here && Lookup.distance(here.lat, here.lon, me.lat, me.lon) < (here.online ? 200 : 30)) return;
   hereBusy = true;
   const next = { lat: me.lat, lon: me.lon, pack: Store.packAt(me.lat, me.lon),
-    spot: null, places: [], river: null, closer: null, error: "" };
+    spot: null, places: [], river: null, closer: null, error: "", online: false };
   try {
     if (next.pack) {
       next.spot = await Lookup.details(next.pack, next.lat, next.lon);
@@ -1248,10 +1248,25 @@ async function refreshHere(force) {
   } catch (error) {
     next.error = error.message;
   }
+  if (!next.pack && showRiver) {                  // bez balika sa rieka hlada cez internet
+    try {
+      const rivers = await Lookup.riversOnline(next.lat, next.lon);
+      next.river = rivers.main;
+      next.closer = rivers.closer;
+      next.online = true;
+    } catch (error) {
+      next.error = `rieku sa nepodarilo načítať (${error.message})`;
+    }
+  }
   here = next;
   hereBusy = false;
   drawRiver();
   if (mode === "here") renderHere();
+  if (force && showRiver && !next.pack) {
+    if (next.error) toast(`Rieka: ${next.error}`);
+    else if (!next.river) toast("V okolí 10 km nie je pomenovaná rieka ani potok.");
+    else toast(`Rieka: ${next.river.name}, ${next.river.distance_text}`);
+  }
 }
 
 function drawRiverLine(river, main, group = riverGroup) {
@@ -1605,11 +1620,18 @@ $("#locate").addEventListener("click", () => {
 $("#river-button").addEventListener("click", () => {
   showRiver = !showRiver;
   drawRiver();
-  if (!showRiver) return;
-  if (!me) toast("Rieku ukážem, keď budem poznať tvoju polohu.");
-  else if (!Store.packAt(me.lat, me.lon)) toast("Tvoja poloha nie je v žiadnom balíku.");
+  if (!showRiver) {
+    toast("Rieka vypnutá.");
+    return;
+  }
+  if (!me) {
+    toast("Rieku ukážem, keď budem poznať tvoju polohu.");
+    return;
+  }
+  toast(Store.packAt(me.lat, me.lon) ? "Hľadám rieku…" : "Hľadám rieku cez internet…");
   refreshHere(true);
 });
+
 $("#here-button").addEventListener("click", () => {
   closeSheet();
   showRiver = true;

@@ -33,7 +33,8 @@ const Compass = (() => {
     let heading = null;
     if (typeof event.webkitCompassHeading === "number") {
       accuracy = event.webkitCompassAccuracy;
-      if (accuracy >= 0) heading = event.webkitCompassHeading;
+      // iPhone niekedy hlasi presnost -1 aj pri pouzitelnom smere; smer berieme, upozornenie ostane v texte
+      if (event.webkitCompassHeading >= 0) heading = event.webkitCompassHeading;
     } else if (event.alpha !== null && (event.absolute || event.type === "deviceorientationabsolute")) {
       heading = 360 - event.alpha;
     }
@@ -121,9 +122,9 @@ const Compass = (() => {
       note = "Zavri appku úplne, otvor ju znova a povoľ Pohyb a orientáciu.";
     } else if (target === null) {
       direction = "Hľadám kompas…";
-      note = accuracy < 0 ? "Pohni mobilom v tvare osmičky."
-        : Date.now() - started > 3000 ? "Toto zariadenie smer neposiela. Hore je sever." : "Chvíľu počkaj.";
-    } else if (accuracy < 0 || accuracy > 30) {
+      note = Date.now() - started > 4000 ? "Smer z telefónu nechodí. Pohni mobilom v tvare osmičky alebo appku zavri a otvor."
+        : "Chvíľu počkaj.";
+    } else if (accuracy > 30) {
       note = "Kompas je nepresný: pohni mobilom v tvare osmičky.";
     } else if (steep) {
       note = "Drž mobil viac naplocho.";

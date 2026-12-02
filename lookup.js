@@ -437,6 +437,17 @@ const Lookup = (() => {
     };
   }
 
+  /* Zo skupin {kind, name, lines} vyberie hlavny tok a blizsi potok/kanal. */
+  function chooseRivers(lat, lon, groups) {
+    const all = [...groups.values()].map((g) => describe(lat, lon, g.kind, g.name, g.lines))
+      .filter((r) => r.distance <= (r.kind === "rieka" ? RIVER_RADIUS : STREAM_RADIUS))
+      .sort((a, b) => a.distance - b.distance);
+    const river = all.find((r) => r.kind === "rieka") || null;
+    const other = all.find((r) => r.kind !== "rieka") || null;
+    if (!river) return { main: other, closer: null };
+    return { main: river, closer: other && other.distance < river.distance ? other : null };
+  }
+
   /* {main: hlavny tok alebo null, closer: blizsi potok/kanal alebo null} */
   async function rivers(pack, lat, lon) {
     const ways = await Store.part(pack, "rivers");
@@ -451,13 +462,24 @@ const Lookup = (() => {
         groups.get(key).lines.push(line);
       }
     });
-    const all = [...groups.values()].map((g) => describe(lat, lon, g.kind, g.name, g.lines))
-      .filter((r) => r.distance <= (r.kind === "rieka" ? RIVER_RADIUS : STREAM_RADIUS))
-      .sort((a, b) => a.distance - b.distance);
-    const river = all.find((r) => r.kind === "rieka") || null;
-    const other = all.find((r) => r.kind !== "rieka") || null;
-    if (!river) return { main: other, closer: null };
-    return { main: river, closer: other && other.distance < river.distance ? other : null };
+    return chooseRivers(lat, lon, groups);
+  }
+
+  /* To iste bez offline balika: pomenovane toky z internetu (Overpass). */
+  async function riversOnline(lat, lon) {
+    const query = `[out:json][timeout:25];(way(around:${RIVER_RADIUS},${lat},${lon})["waterway"="river"]["name"];`
+      + `way(around:${STREAM_RADIUS},${lat},${lon})["waterway"~"^(stream|canal)$"]["name"];);out geom tags;`;
+    const answer = await overpass(query, { limit: 30000 });
+    const groups = new Map();
+    (answer.elements || []).forEach((element) => {
+      if (!element.geometry || !element.tags || !KIND_NAMES[element.tags.waterway]) return;
+      const kind = element.tags.waterway;
+      const name = element.tags.name;
+      const key = `${kind}|${name}`;
+      if (!groups.has(key)) groups.set(key, { kind, name, lines: [] });
+      groups.get(key).lines.push(element.geometry.map((point) => [point.lat, point.lon]));
+    });
+    return chooseRivers(lat, lon, groups);
   }
 
   /* ---------- internet ---------- */
@@ -987,6 +1009,6 @@ const Lookup = (() => {
     };
   }
 
-  return { details, nearby, rivers, quick, wiki, classify, distance, formatDistance,
+  return { details, nearby, rivers, riversOnline, quick, wiki, classify, distance, formatDistance,
     direction, nearestOnLine, detailsOf, getJson, overpass, loadTile, tileNumbers };
 })();

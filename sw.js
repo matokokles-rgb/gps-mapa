@@ -2,8 +2,10 @@
 // Po kazdej uprave suborov appky treba zvysit cislo vo VERSION aj APP_VERSION v app.js a prepisat NOTES.
 "use strict";
 
-const VERSION = "gps-mapa-3.4";
+const VERSION = "gps-mapa-3.5";
 const NOTES = [                    // text pre okno s upozornenim na tuto verziu
+  "Tlačidlo Rieka funguje aj bez offline balíka (hľadá cez internet) a hlási, čo našlo.",
+  "Kompas sa spustí aj na iPhone, ktorý hlási nízku presnosť; pri slabom signáli kompasu povie, čo robiť.",
   "Nové tlačidlo PEAK: obzor s názvami vrchov a vzdialenosťou od tvojej GPS, otáča sa s mobilom.",
   "V PEAK sa pozrieš aj z výšky drona (30, 50 alebo 120 m).",
   "Vietor priamo v mape a dolet drona podľa vetra a batérie.",
