@@ -424,7 +424,7 @@
   var CSS = '#tdf{position:absolute;left:0;top:0;width:100%;height:100vh;height:100dvh;z-index:99999;background:#0b1220;color:#fff;font:14px -apple-system,Segoe UI,Roboto,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;display:flex;flex-direction:column}' +
     '#tdf .vw{position:relative;flex:1 1 auto;min-height:0;overflow:hidden}' +
     '#tdf canvas{position:absolute;inset:0;width:100%;height:100%;display:block}' +
-    '#tdf .tb{flex:none;padding:max(8px,env(safe-area-inset-top)) 10px 6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;background:#0b1220}' +
+    '#tdf .tb{flex:none;padding:calc(env(safe-area-inset-top) + 40px) 10px 6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;background:#0b1220}' +
     '#tdf .ttl{font-weight:700;letter-spacing:.5px;margin-right:4px}' +
     '#tdf button,#tdf label.btn{background:#1d2a44;color:#fff;border:1px solid #3a4a6b;border-radius:18px;padding:7px 11px;font:inherit;cursor:pointer}' +
     '#tdf button.on{background:#0a84ff;border-color:#0a84ff}#tdf .x{margin-left:auto;font-size:18px;line-height:1;padding:6px 11px}' +

@@ -2,8 +2,9 @@
 // Po kazdej uprave suborov appky treba zvysit cislo vo VERSION aj APP_VERSION v app.js a prepisat NOTES.
 "use strict";
 
-const VERSION = "gps-mapa-3.19";
+const VERSION = "gps-mapa-3.20";
 const NOTES = [
+  "3DF: tlačidlá majú nad sebou tmavý odstup, aby ich systémové rozmazanie iPhonu pri hornom okraji nezasiahlo.",
   "3DF: horný pás sa už nerozmazáva (3D obrazovka nie je fixná a hlavná appka sa úplne odstráni z vrstvy).",                    // text pre okno s upozornenim na tuto verziu
   "3DF: hlavná appka sa pod 3D pohľadom skryje, takže ju už nerozmazáva horný pás.",
   "3DF: horná a dolná lišta sú plne ostré a nepriehľadné, 3D pohľad je medzi nimi a nič ho neprekrýva.",
