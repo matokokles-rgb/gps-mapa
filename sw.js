@@ -2,8 +2,9 @@
 // Po kazdej uprave suborov appky treba zvysit cislo vo VERSION aj APP_VERSION v app.js a prepisat NOTES.
 "use strict";
 
-const VERSION = "gps-mapa-3.12";
+const VERSION = "gps-mapa-3.13";
 const NOTES = [                    // text pre okno s upozornenim na tuto verziu
+  "3DR: pri výškach vrchov je aj ich názov.",
   "3DR: ukáže miesto a dolet dronu z hlavnej mapy, strohé výšky kopcov (aspoň 50 m nad miestom) a väčší sklon cez tlačidlá Sklon − a Sklon +.",
   "Nové tlačidlo 3DR: 3D reliéf okolo tvojej polohy. Jeden prst posúva, dva prsty otáčajú a nakláňajú, štipnutie približuje. Zobrazí aj dolet dronu.",
   "Pri štarte appka najprv ukáže okno Aktivujem kompas v mobile; po Pokračovať sa iPhone raz spýta na povolenie senzora smeru.",

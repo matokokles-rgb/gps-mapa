@@ -618,3 +618,4 @@ path.flow { stroke-dasharray: 3 19; animation: flow 1.3s linear infinite; }
   border-radius: 6px; line-height: 1.3; }
 .relief-peak i { width: 0; height: 0; border: 4px solid transparent; border-top-color: rgba(255, 255, 255, .85); border-bottom: 0; }
 .relief-key { font-size: 13px; padding: 0 2px; }
+.relief-peak b span { display: block; font-size: 10px; font-weight: 600; color: #cfe6f5; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }

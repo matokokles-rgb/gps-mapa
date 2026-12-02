@@ -80,14 +80,14 @@ const Relief = (() => {
     if (base !== null) list = list.filter((p) => p.ele - base >= 50);
     list.sort((a, b) => b.ele - a.ele);
     const chosen = [];
-    list.forEach((p) => {                           // nie hustejsie ako 700 m a najviac 12
-      if (chosen.length < 12 && chosen.every((c) => Lookup.distance(c.lat, c.lon, p.lat, p.lon) > 700)) chosen.push(p);
+    list.forEach((p) => {                           // nie hustejsie ako 1,1 km a najviac 12
+      if (chosen.length < 12 && chosen.every((c) => Lookup.distance(c.lat, c.lon, p.lat, p.lon) > 1100)) chosen.push(p);
     });
     peakMarks.forEach((m) => m.remove());
     peakMarks = chosen.map((p) => {
       const el = document.createElement("div");
       el.className = "relief-peak";
-      el.innerHTML = `<b>${Math.round(p.ele)}</b><i></i>`;
+      el.innerHTML = `<b>${p.name ? `<span>${p.name.replace(/[<>&]/g, "")}</span>` : ""}${Math.round(p.ele)}</b><i></i>`;
       el.addEventListener("click", (event) => { event.stopPropagation(); say(`${p.name || "Vrch"} · ${Math.round(p.ele)} m n. m.`); });
       return new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([p.lon, p.lat]).addTo(map);
     });
