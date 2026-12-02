@@ -2,8 +2,9 @@
 // Po kazdej uprave suborov appky treba zvysit cislo vo VERSION aj APP_VERSION v app.js a prepisat NOTES.
 "use strict";
 
-const VERSION = "gps-mapa-3.7";
+const VERSION = "gps-mapa-3.8";
 const NOTES = [                    // text pre okno s upozornenim na tuto verziu
+  "Krížik v hornom okne Rádius len skryje okno (kruh, vietor a zóny ostanú). Ťuknutím na pole s vetrom sa okno vráti. Rádius zrušíš v Podrobnostiach vetra.",
   "Vlnovky: voda sa ukáže len v dosahu drona, modrou plochou alebo čiarou, s názvom, smerom toku a vzdialenosťou od štartu. Bez vody v dosahu to appka napíše.",
   "Ťuknutie na pole Okolie štartu vráti na mapu dolet, vietor a ostatné.",
   "Tlačidlo vlnoviek: modrou vrstvou vyznačí najbližšiu vodu (rieku, potok, jazero) cez internet, napíše názov a vzdialenosť od tvojho GPS.",

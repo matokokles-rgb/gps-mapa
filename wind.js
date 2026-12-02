@@ -257,6 +257,7 @@ const Wind = (() => {
     html += `<button class="wd-more" data-act="wind-more" aria-expanded="${more}">`
       + `${more ? "Menej ▴" : "Podrobnosti ▾"}</button>`;
     if (!more) return html;
+    html += '<button class="button full" data-act="drone-clear">Zrušiť rádius</button>';
     html += verdict.reasons.slice(verdict.level === "ok" ? 0 : 1)
       .map((text) => `<p class="wd-note warn">${esc(text)}</p>`).join("");
     if (wind.gustKnown && wind.gust > wind.speed + 2) {

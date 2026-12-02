@@ -237,7 +237,7 @@ const coordsRow = (lat, lon, big) => {
     + `<button class="icon-button" data-act="copy" data-text="${text}" aria-label="Kopírovať súradnice">${icon("copy")}</button></div>`;
 };
 
-const APP_VERSION = "3.7";        // rovnake cislo ako v sw.js
+const APP_VERSION = "3.8";        // rovnake cislo ako v sw.js
 document.querySelectorAll("[data-version]").forEach((box) => { box.textContent = `verzia ${APP_VERSION}`; });
 
 /* Tlacidlo pripnute na karte miesta (neodroluje sa): radius dronu presne z tychto suradnic. */
@@ -869,11 +869,18 @@ async function toggleZones() {
 }
 
 /* Ukaze cely kruh pod oranzovym polom. */
+let chipHidden = recall("chiphide") === true;
+function setChipHidden(hide) {
+  chipHidden = hide;
+  remember("chiphide", hide);
+  $("#drone-chip").hidden = !flight || hide;
+  if (flight) showCircle();
+}
 function showCircle() {
   const chip = $("#drone-chip");
   const dock = $("#wind-dock");
   const below = dock.hidden ? 40 : window.innerHeight - dock.getBoundingClientRect().top + 8;
-  const above = chip.offsetTop + chip.offsetHeight + 12;
+  const above = chip.hidden ? 90 : chip.offsetTop + chip.offsetHeight + 12;
   // ked panely zaberu takmer celu obrazovku, kruh sa radsej ciastocne prekryje, nez aby zmizol
   const fits = window.innerHeight - above - below > 150;
   map.fitBounds(L.latLng(flight.lat, flight.lon).toBounds(flight.radius * 2),
@@ -947,7 +954,7 @@ function drawZoneKey(state) {
 function drawFlight() {
   droneGroup.clearLayers();
   const chip = $("#drone-chip");
-  chip.hidden = !flight;
+  chip.hidden = !flight || chipHidden;
   $("#compass-button").hidden = !flight;
   if (!flight) {
     Compass.stop();
@@ -968,7 +975,7 @@ function drawFlight() {
   chip.innerHTML = `${icon("drone")}<div><b>Rádius bez vetra ${esc(size)}</b><small>${decimal(flight.minutes)} min · `
     + `${decimal(flight.speed)} km/h · rezerva ${decimal(flight.reserve)} %</small></div>`
     + '<button class="button" data-act="drone-edit">Upraviť</button>'
-    + `<button class="icon-button" data-act="drone-clear" aria-label="Zrušiť rádius">${icon("close")}</button>`
+    + `<button class="icon-button" data-act="drone-hide" aria-label="Skryť okno">${icon("close")}</button>`
     + '<div id="zone-key" class="zone-key"></div>';
   Zones.show(map, flight, flightOptions(), drawZoneKey);
   Wind.show();
@@ -989,6 +996,8 @@ function markFlight() {
 /* Vyznaci dolet od miesta; okruh bez vetra urcuje oblast farieb, vietor sa kresli dnu. */
 function startFlight(values, lat, lon) {
   flight = { ...values, lat, lon, radius: droneRange(values).radius };
+  chipHidden = false;
+  remember("chiphide", false);
   remember("flight", flight);
   markSpot(lat, lon);
   closeSheet();                   // zavrie kartu aj okno AI, nech je vidiet cely kruh
@@ -1713,7 +1722,11 @@ document.body.addEventListener("click", async (event) => {
   if (action === "drone-spot") openCalc(Number(button.dataset.lat), Number(button.dataset.lon));
   if (action === "zone-retry") Zones.retry();
   if (action === "zones-all") toggleZones();
+  if (action === "drone-hide") setChipHidden(true);
+  if (action === "chip-show" && flight && chipHidden) setChipHidden(false);
   if (action === "drone-clear") {
+    chipHidden = false;
+    remember("chiphide", false);
     flight = null;
     remember("flight", null);
     drawFlight();
