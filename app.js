@@ -237,7 +237,7 @@ const coordsRow = (lat, lon, big) => {
     + `<button class="icon-button" data-act="copy" data-text="${text}" aria-label="Kopírovať súradnice">${icon("copy")}</button></div>`;
 };
 
-const APP_VERSION = "3.13";        // rovnake cislo ako v sw.js
+const APP_VERSION = "3.14";        // rovnake cislo ako v sw.js
 document.querySelectorAll("[data-version]").forEach((box) => { box.textContent = `verzia ${APP_VERSION}`; });
 
 /* Tlacidlo pripnute na karte miesta (neodroluje sa): radius dronu presne z tychto suradnic. */
@@ -1696,6 +1696,11 @@ document.body.addEventListener("click", async (event) => {
   if (action.startsWith("relief")) {
     if (action === "relief") Compass.stop();
     Relief.action(action, button);
+  }
+  if (action === "tdf") {                           // 3DF: 3D domy, teren a draha letu
+    Compass.stop();
+    const spot = (typeof flight !== "undefined" && flight) || (typeof marks !== "undefined" && marks) || (typeof lastSpot !== "undefined" && lastSpot) || me;
+    ThreeDF.open(spot && spot.lat ? { lat: spot.lat, lon: spot.lon, radius: (typeof flight !== "undefined" && flight) ? flight.radius : 0 } : {});
   }
   if (action.startsWith("peak")) {
     if (action === "peak") Compass.stop();

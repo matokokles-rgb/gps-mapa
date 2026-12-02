@@ -602,6 +602,8 @@ path.flow { stroke-dasharray: 3 19; animation: flow 1.3s linear infinite; }
 .has-wind .relief-open { bottom: calc(var(--safe-bottom) + var(--dock, 0px) + 30px); }
 .has-wind .compass-open:not([hidden]) ~ .relief-open { bottom: calc(var(--safe-bottom) + var(--dock, 0px) + 96px); }
 .has-sheet .relief-open, .compass-on .relief-open, .relief-on .relief-open { display: none; }
+.tdf-open { left: calc(var(--safe-left) + 150px); color: #7ab8ff; border-color: rgba(100, 170, 255, .6); }
+.has-sheet .tdf-open, .compass-on .tdf-open, .relief-on .tdf-open { display: none; }
 .relief { position: fixed; inset: 0; z-index: 26; background: #060d15; }
 #relief-map { position: absolute; inset: 0; touch-action: none; }
 .relief-top { position: absolute; z-index: 2; left: 10px; right: 10px; top: calc(var(--safe-top, 0px) + 10px);

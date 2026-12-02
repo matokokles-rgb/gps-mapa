@@ -2,8 +2,9 @@
 // Po kazdej uprave suborov appky treba zvysit cislo vo VERSION aj APP_VERSION v app.js a prepisat NOTES.
 "use strict";
 
-const VERSION = "gps-mapa-3.13";
+const VERSION = "gps-mapa-3.14";
 const NOTES = [                    // text pre okno s upozornenim na tuto verziu
+  "Nové tlačidlo 3DF: 3D okolie bodu – schematické domy z OpenStreetMap, terén a satelit. Načítaš dráhu letu (SRT z DJI, GPX, CSV, JSON) a prehráš ju nad domami; úsek blízko budovy sa vyfarbí oranžovo a červene.",
   "3DR: pri výškach vrchov je aj ich názov.",
   "3DR: ukáže miesto a dolet dronu z hlavnej mapy, strohé výšky kopcov (aspoň 50 m nad miestom) a väčší sklon cez tlačidlá Sklon − a Sklon +.",
   "Nové tlačidlo 3DR: 3D reliéf okolo tvojej polohy. Jeden prst posúva, dva prsty otáčajú a nakláňajú, štipnutie približuje. Zobrazí aj dolet dronu.",
@@ -21,10 +22,10 @@ const NOTES = [                    // text pre okno s upozornenim na tuto verziu
 ];
 const FILES = [
   "./", "index.html", "app.css", "app.js", "types.js", "data.js", "lookup.js", "draw.js", "sights.js", "drones.js",
-  "airspace.js", "preflight.js", "zones.js", "wind.js", "pilot.js", "compass.js", "peak.js", "relief.js",
+  "airspace.js", "preflight.js", "zones.js", "wind.js", "pilot.js", "compass.js", "peak.js", "relief.js", "threedf.js",
   "zony_sk.json",
   "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png",
-  "vendor/leaflet.js", "vendor/leaflet.css", "vendor/maplibre-gl.js", "vendor/maplibre-gl.css",
+  "vendor/leaflet.js", "vendor/leaflet.css", "vendor/maplibre-gl.js", "vendor/maplibre-gl.css", "vendor/three.module.min.js",
 ];
 
 self.addEventListener("install", (event) => {
