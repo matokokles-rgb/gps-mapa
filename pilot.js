@@ -340,6 +340,7 @@ function drawRiskChip() {
   const warns = found.filter((r) => r.level === "warn").length;
   chip.hidden = !marks || (!found.length && !marks.pending);
   if (chip.hidden) return;
+  chip.dataset.act = "risk-show";                 // tuknutie na pole vrati dolet a vietor
   chip.classList.toggle("careful", !stops);
   chip.innerHTML = `${icon("warning")}<div><b>${marks.pending ? "Čakám na odpoveď AI" : "Okolie štartu"}</b>`
     + `<small>červené: ${stops} · oranžové: ${warns}</small></div>`

@@ -160,7 +160,6 @@ function onFix(position) {
   if (mode === "here" && (!shown || Lookup.distance(shown.lat, shown.lon, me.lat, me.lon) > 5
     || Math.abs(shown.accuracy - me.accuracy) > 5)) renderHere();
   if (mode === "here" || showRiver) refreshHere(false);
-  if (showRiver) refreshWater(false);
 }
 
 function onGpsError(error) {
@@ -238,7 +237,7 @@ const coordsRow = (lat, lon, big) => {
     + `<button class="icon-button" data-act="copy" data-text="${text}" aria-label="Kopírovať súradnice">${icon("copy")}</button></div>`;
 };
 
-const APP_VERSION = "3.6";        // rovnake cislo ako v sw.js
+const APP_VERSION = "3.7";        // rovnake cislo ako v sw.js
 document.querySelectorAll("[data-version]").forEach((box) => { box.textContent = `verzia ${APP_VERSION}`; });
 
 /* Tlacidlo pripnute na karte miesta (neodroluje sa): radius dronu presne z tychto suradnic. */
@@ -881,6 +880,20 @@ function showCircle() {
     { paddingTopLeft: [20, above], paddingBottomRight: [20, fits ? below : 40] });
 }
 
+/* Tuknutie na pole "Okolie startu": vrati dolet, vietor a ostatne na obrazovku. */
+function showFlightAgain() {
+  closeSheet();
+  if (flight) {
+    follow = false;
+    updateLocateButton();
+    drawFlight();
+    showCircle();
+    return;
+  }
+  const spot = marks || lastSpot || me;
+  if (spot) windFrom(spot.lat, spot.lon);
+}
+
 /* Tuknutie na oranzove pole: dolet od posledneho vyznaceneho miesta. */
 function flightHere() {
   if (!flight) return;
@@ -940,6 +953,8 @@ function drawFlight() {
     Compass.stop();
     Zones.clear();
     Wind.show();
+    water = null;
+    drawWater();
     return;
   }
   const home = [flight.lat, flight.lon];
@@ -957,6 +972,7 @@ function drawFlight() {
     + '<div id="zone-key" class="zone-key"></div>';
   Zones.show(map, flight, flightOptions(), drawZoneKey);
   Wind.show();
+  if (showRiver) refreshWater(false);
 }
 
 function markFlight() {
@@ -1256,101 +1272,180 @@ async function refreshHere(force) {
   if (mode === "here") renderHere();
 }
 
-/* ================= voda v okoli (modra vrstva, nazvy, vzdialenost) ================= */
-let water = null;                 // {lat, lon, items} voda okolo mojej polohy
+/* ================= voda v dosahu drona (modra vrstva, nazvy, smer toku, vzdialenost) ================= */
+let water = null;                 // {key, items} voda v kruhu doletu, uz orezana na kruh
 let waterBusy = false;
-const WATER_NEAR = 1500;          // najprv hlada blizko, potom sirsie
-const WATER_FAR = 4000;
+const WATER_MAX = 7000;           // dalej sa voda nehlada (kvoli poctu dlazdic)
+const FLOWING = ["river", "stream", "canal", "ditch", "drain"];
 
-/* Popisy dostane najblizsia voda, najblizsia pomenovana a najblizsi tok (rieka, potok), najviac 4. */
-function waterPicks(items) {
-  const picks = items.slice(0, 2);
-  [(item) => item.name, (item) => item.type === "line" || item.className === "river"].forEach((wanted) => {
-    const more = items.find((item) => wanted(item) && !picks.includes(item));
-    if (more && !picks.some(wanted)) picks.push(more);
-  });
-  return picks;
+/* Orezanie na kruh doletu v metroch od stredu. */
+function waterClipper(lat0, lon0, radius) {
+  const sx = 111320 * Math.cos(lat0 * Math.PI / 180);
+  const sy = 110540;
+  const toXY = ([lat, lon]) => [(lon - lon0) * sx, (lat - lat0) * sy];
+  const toLL = ([x, y]) => [lat0 + y / sy, lon0 + x / sx];
+  const circle = Array.from({ length: 72 }, (_, i) => [radius * Math.cos(i * Math.PI / 36),
+    radius * Math.sin(i * Math.PI / 36)]);
+
+  function clipLine(line) {
+    const runs = [];
+    let run = null;
+    for (let i = 0; i + 1 < line.length; i++) {
+      const [ax, ay] = toXY(line[i]);
+      const [bx, by] = toXY(line[i + 1]);
+      const dx = bx - ax;
+      const dy = by - ay;
+      const q = dx * dx + dy * dy;
+      let start = 0;
+      let end = 1;
+      if (q === 0) {
+        if (ax * ax + ay * ay > radius * radius) { run = null; continue; }
+      } else {
+        const half = (ax * dx + ay * dy) / q;
+        const disc = half * half - (ax * ax + ay * ay - radius * radius) / q;
+        if (disc < 0) { run = null; continue; }
+        start = Math.max(0, -half - Math.sqrt(disc));
+        end = Math.min(1, -half + Math.sqrt(disc));
+        if (start >= end) { run = null; continue; }
+      }
+      const at = (t) => toLL([ax + t * dx, ay + t * dy]);
+      if (!run || start > 1e-9) {
+        run = [at(start)];
+        runs.push(run);
+      }
+      run.push(at(end));
+      if (end < 1 - 1e-9) run = null;
+    }
+    return runs;
+  }
+
+  function clipRing(ring) {
+    let out = ring.map(toXY);
+    for (let i = 0; i < circle.length && out.length; i++) {
+      const [px, py] = circle[i];
+      const [qx, qy] = circle[(i + 1) % circle.length];
+      const inside = ([x, y]) => (qx - px) * (y - py) - (qy - py) * (x - px) >= 0;
+      const cross = ([x1, y1], [x2, y2]) => {
+        const d1 = (qx - px) * (y1 - py) - (qy - py) * (x1 - px);
+        const d2 = (qx - px) * (y2 - py) - (qy - py) * (x2 - px);
+        const t = d1 / (d1 - d2);
+        return [x1 + t * (x2 - x1), y1 + t * (y2 - y1)];
+      };
+      const next = [];
+      out.forEach((point, n) => {
+        const before = out[(n + out.length - 1) % out.length];
+        if (inside(point)) {
+          if (!inside(before)) next.push(cross(before, point));
+          next.push(point);
+        } else if (inside(before)) next.push(cross(before, point));
+      });
+      out = next;
+    }
+    return out.length >= 3 ? out.map(toLL) : null;
+  }
+
+  return { clipLine, clipRing };
 }
 
-/* Nazvy a vzdialenosti pridavaju iba najblizsie plochy alebo toky (waterPicks). */
+/* Smer toku: z prveho do posledneho bodu najdlhsieho useku. */
+function waterFlow(item, items) {
+  const source = item.type === "line" ? item
+    : items.find((other) => other.type === "line" && other.name && other.name === item.name
+      && other.className === "river");
+  if (!source || !FLOWING.includes(source.className)) return "";
+  const longest = source.lines.reduce((best, line) => (line.length > best.length ? line : best), []);
+  if (longest.length < 2) return "";
+  const [a, b] = [longest[0], longest[longest.length - 1]];
+  return a[0] === b[0] && a[1] === b[1] ? "" : Lookup.direction(a[0], a[1], b[0], b[1]);
+}
+
+/* Popisy dostane najblizsia voda, najblizsia pomenovana a najblizsi tok, najviac 4, kazdy nazov raz. */
+function waterPicks(items) {
+  const picks = [];
+  const add = (item) => {
+    if (item && !picks.includes(item) && !(item.name && picks.some((p) => p.name === item.name))) picks.push(item);
+  };
+  add(items[0]);
+  add(items.find((item) => item.name));
+  add(items.find((item) => item.type === "line" && FLOWING.includes(item.className)));
+  items.forEach((item) => { if (picks.length < 4 && item.name) add(item); });
+  return picks.sort((a, b) => a.metres - b.metres);
+}
+
 function drawWater() {
   waterGroup.clearLayers();
-  if (!showRiver || !water) return;
-  const from = [water.lat, water.lon];
+  if (!showRiver || !water || !flight) return;
+  const from = [flight.lat, flight.lon];
   water.items.forEach((item) => {
     if (item.type === "polygon") {
-      item.lines.forEach((ring) => L.polygon(ring, { stroke: false, fillColor: "#1f9bff", fillOpacity: .34,
+      item.lines.forEach((ring) => L.polygon(ring, { stroke: false, fillColor: "#1f9bff", fillOpacity: .38,
         interactive: false }).addTo(waterGroup));
       item.lines.forEach((ring) => L.polyline(ring, { color: "#6fcbff", weight: 1.2, opacity: .7,
         interactive: false }).addTo(waterGroup));
     } else {
       item.lines.forEach((line) => {
-        L.polyline(line, { color: "#1f9bff", weight: 14, opacity: .22, interactive: false }).addTo(waterGroup);
-        L.polyline(line, { color: "#4cc3ff", weight: 3, opacity: .9, interactive: false }).addTo(waterGroup);
+        L.polyline(line, { color: "#1f9bff", weight: 14, opacity: .25, interactive: false }).addTo(waterGroup);
+        L.polyline(line, { color: "#35b4f5", weight: 3.5, opacity: .95, interactive: false }).addTo(waterGroup);
       });
     }
   });
   waterPicks(water.items).forEach((item) => {
-    const title = item.name || `${item.kind} (bez názvu)`;
+    const flow = waterFlow(item, water.items);
+    const title = `${item.name || `${item.kind} (bez názvu)`}${flow ? ` · tečie na ${flow}` : ""}`;
     if (item.inside) {
-      marker(from, `<div class="map-label river-label">Si na vode: ${esc(title)}</div>`, [0, 0], [0, 0])
+      marker(from, `<div class="map-label water-name">Štart je na vode: ${esc(title)}</div>`, [0, 0], [0, 0])
         .addTo(waterGroup);
       return;
     }
-    L.polyline([from, item.point], { color: "#fff", weight: 2, opacity: .9, dashArray: "3 6",
+    L.polyline([from, item.point], { color: "#4cc3ff", weight: 2, opacity: .95, dashArray: "3 6",
       interactive: false }).addTo(waterGroup);
     L.circleMarker(item.point, { radius: 4, color: "#fff", weight: 2, fillColor: "#1f9bff", fillOpacity: 1,
       interactive: false }).addTo(waterGroup);
-    marker(item.point, `<div class="map-label river-label">${esc(title)}</div>`, [0, 0], [0, 0])
-      .addTo(waterGroup);
+    marker(item.point, `<div class="map-label water-name">${esc(title)}</div>`, [0, 0], [0, 0]).addTo(waterGroup);
     const middle = [(from[0] + item.point[0]) / 2, (from[1] + item.point[1]) / 2];
     marker(middle, `<div class="map-label water-dist">${esc(Lookup.formatDistance(item.metres))}</div>`,
       [0, 0], [0, 0]).addTo(waterGroup);
   });
 }
 
-/* Stiahne vodu okolo GPS z internetu. force = po ťuknutí na tlačidlo: ukáže hlásenie a priblíži mapu. */
+/* Stiahne vodu v kruhu doletu z internetu. force = po ťuknutí na tlačidlo: ukáže hlásenie a kruh. */
 async function refreshWater(force) {
-  if (!me || waterBusy) return;
-  if (!force && water && Lookup.distance(water.lat, water.lon, me.lat, me.lon) < 100) return;
+  if (!flight || waterBusy) return;
+  const key = `${flight.lat.toFixed(5)},${flight.lon.toFixed(5)},${Math.round(flight.radius)}`;
+  if (!force && water && water.key === key) return;
   waterBusy = true;
-  const [lat, lon] = [me.lat, me.lon];
+  const { lat, lon, radius } = flight;
   let error = "";
-  let items = [];
+  let found = [];
   try {
-    items = await Lookup.waterMap(lat, lon, WATER_NEAR);
-    if (showRiver && items.length) {                     // blizke plochy hned, siroke okolie dobehne
-      water = { lat, lon, items };
-      drawWater();
-    }
-    try {
-      items = await Lookup.waterMap(lat, lon, WATER_FAR);
-    } catch (problem) {
-      if (!items.length) throw problem;
-    }
+    found = await Lookup.waterMap(lat, lon, Math.min(radius + 200, WATER_MAX));
   } catch (problem) {
     error = problem.message;
   }
   waterBusy = false;
-  if (!showRiver) return;
+  if (!showRiver || !flight) return;
   if (error) {
-    if (force) toast(`Vodu sa nepodarilo načítať (${error}).`);
+    toast(`Vodu sa nepodarilo načítať (${error}).`);
     return;
   }
-  water = { lat, lon, items };
+  const clip = waterClipper(lat, lon, radius);
+  const items = found.filter((item) => item.metres <= radius).map((item) => {
+    const lines = item.type === "polygon" ? item.lines.map(clip.clipRing).filter(Boolean)
+      : item.lines.flatMap(clip.clipLine);
+    return { ...item, lines };
+  }).filter((item) => item.lines.length);
+  water = { key, items };
   drawWater();
+  drawArrows();
   if (!force) return;
-  const first = items[0];
-  if (!first) {
-    toast("V okolí 4 km som nenašiel vodu.");
+  if (!items.length) {
+    toast("V rozsahu doletu sa nenachádza žiadna voda.");
     return;
   }
+  const first = items[0];
   const name = first.name ? `${first.kind} ${first.name}` : `${first.kind} (bez názvu)`;
-  const named = !first.name && items.find((item) => item.name);
-  const more = named ? `; pomenované: ${named.name}, ${Lookup.formatDistance(named.metres)}` : "";
-  toast(first.inside ? `Si na vode: ${name}` : `Najbližšie: ${name}, ${Lookup.formatDistance(first.metres)}${more}`);
-  const near = waterPicks(items).filter((item) => !item.inside).map((item) => item.point);
-  fit([[lat, lon], ...near], 17);
+  toast(first.inside ? `Štart je na vode: ${name}` : `Najbližšia voda: ${name}, ${Lookup.formatDistance(first.metres)}`);
+  showCircle();
 }
 
 function drawRiverLine(river, main, group = riverGroup) {
@@ -1408,6 +1503,10 @@ function drawArrows() {
   if (mode === "pick" && pick && pick.course) {      // tok, na ktory si tukol
     drawRiverLine({ lines: pick.course }, false, arrowGroup);
     chevrons(pick.course);
+  }
+  if (showRiver && water && flight) {                 // smer toku vo vode v kruhu doletu
+    water.items.filter((item) => item.type === "line" && FLOWING.includes(item.className))
+      .forEach((item) => chevrons(item.lines));
   }
   const river = showRiver && here && here.river;
   if (!river) return;
@@ -1580,6 +1679,7 @@ document.body.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-act]");
   if (!button) return;
   const action = button.dataset.act;
+  if (action === "risk-show") showFlightAgain();
   if (action === "compass") Compass.start();      // musi byt hned po tuknuti, inak sa iPhone neopyta na senzor
   if (action === "compass-close") Compass.stop();
   if (action === "compass-near") Compass.zoom(1);
@@ -1703,17 +1803,17 @@ $("#locate").addEventListener("click", () => {
   updateLocateButton();
 });
 $("#river-button").addEventListener("click", () => {
+  if (!flight) {
+    toast("Najprv vyznač dolet dronu. Voda sa ukazuje len v jeho dosahu.");
+    return;
+  }
   showRiver = !showRiver;
   drawRiver();
   if (!showRiver) {
     toast("Voda v mape vypnutá.");
     return;
   }
-  if (!me) {
-    toast("Vodu ukážem, keď budem poznať tvoju polohu.");
-    return;
-  }
-  toast("Hľadám najbližšiu vodu cez internet…");
+  toast("Hľadám vodu v dosahu drona…");
   refreshHere(true);
   refreshWater(true);
 });
