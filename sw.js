@@ -2,8 +2,9 @@
 // Po kazdej uprave suborov appky treba zvysit cislo vo VERSION aj APP_VERSION v app.js a prepisat NOTES.
 "use strict";
 
-const VERSION = "gps-mapa-3.16";
+const VERSION = "gps-mapa-3.17";
 const NOTES = [                    // text pre okno s upozornenim na tuto verziu
+  "3DF: horná a dolná lišta sú plne ostré a nepriehľadné, 3D pohľad je medzi nimi a nič ho neprekrýva.",
   "3DF: preťažený server s prázdnou odpoveďou sa už nepočíta ako „0 domov“; skúša sa ďalší server (štyri naraz).",
   "3DF: domy sa načítajú zo všetkých serverov naraz s časovým limitom, pri zlyhaní je tlačidlo ↻ Domy a v stave je dôvod chyby.",
   "Nové tlačidlo 3DF: 3D okolie bodu – schematické domy z OpenStreetMap, terén a satelit. Načítaš dráhu letu (SRT z DJI, GPX, CSV, JSON) a prehráš ju nad domami; úsek blízko budovy sa vyfarbí oranžovo a červene.",

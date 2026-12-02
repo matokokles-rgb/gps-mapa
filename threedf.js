@@ -421,17 +421,18 @@
   }
 
   /* ---------- UI ---------- */
-  var CSS = '#tdf{position:fixed;inset:0;z-index:99999;background:#0b1220;color:#fff;font:14px -apple-system,Segoe UI,Roboto,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}' +
+  var CSS = '#tdf{position:fixed;inset:0;z-index:99999;background:#0b1220;color:#fff;font:14px -apple-system,Segoe UI,Roboto,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;display:flex;flex-direction:column}' +
+    '#tdf .vw{position:relative;flex:1 1 auto;min-height:0;overflow:hidden}' +
     '#tdf canvas{position:absolute;inset:0;width:100%;height:100%;display:block}' +
-    '#tdf .tb{position:absolute;top:0;left:0;right:0;padding:max(8px,env(safe-area-inset-top)) 10px 6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;background:linear-gradient(#0b1220e6,#0b122000)}' +
+    '#tdf .tb{flex:none;padding:max(8px,env(safe-area-inset-top)) 10px 6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;background:#0b1220}' +
     '#tdf .ttl{font-weight:700;letter-spacing:.5px;margin-right:4px}' +
-    '#tdf button,#tdf label.btn{background:#1d2a44cc;color:#fff;border:1px solid #ffffff30;border-radius:18px;padding:7px 11px;font:inherit;cursor:pointer;backdrop-filter:blur(6px)}' +
+    '#tdf button,#tdf label.btn{background:#1d2a44;color:#fff;border:1px solid #3a4a6b;border-radius:18px;padding:7px 11px;font:inherit;cursor:pointer}' +
     '#tdf button.on{background:#0a84ff;border-color:#0a84ff}#tdf .x{margin-left:auto;font-size:18px;line-height:1;padding:6px 11px}' +
-    '#tdf .st{position:absolute;top:calc(max(8px,env(safe-area-inset-top)) + 46px);left:12px;right:12px;font-size:12px;color:#cfe0ff;text-shadow:0 1px 2px #000;pointer-events:none}' +
-    '#tdf .cmp{position:absolute;right:14px;top:calc(max(8px,env(safe-area-inset-top)) + 84px);width:44px;height:44px;border-radius:50%;background:#0b1220aa;border:1px solid #ffffff40;pointer-events:none}' +
+    '#tdf .st{flex:none;padding:0 12px 8px;font-size:12px;color:#cfe0ff;background:#0b1220;pointer-events:none}' +
+    '#tdf .cmp{position:absolute;right:12px;top:12px;width:44px;height:44px;border-radius:50%;background:#0b1220;border:1px solid #3a4a6b;pointer-events:none}' +
     '#tdf .cmp i{position:absolute;inset:0;transition:none}#tdf .cmp i:before{content:"";position:absolute;left:19px;top:5px;border:3px solid transparent;border-bottom:14px solid #ff453a;border-top:0;box-sizing:border-box;width:6px;height:0;border-left-width:3px;border-right-width:3px;border-bottom-width:14px;border-left-color:transparent}' +
     '#tdf .cmp b{position:absolute;left:0;right:0;bottom:3px;text-align:center;font-size:10px}' +
-    '#tdf .bt{position:absolute;left:0;right:0;bottom:0;padding:8px 12px max(12px,env(safe-area-inset-bottom));background:linear-gradient(#0b122000,#0b1220f0 35%)}' +
+    '#tdf .bt{flex:none;padding:8px 12px max(12px,env(safe-area-inset-bottom));background:#0b1220}' +
     '#tdf .bt .row{display:flex;gap:8px;align-items:center;margin-top:6px}#tdf input[type=range]{flex:1;min-width:0}' +
     '#tdf .hud{font-size:13px;line-height:1.35;min-height:36px}#tdf .sum{font-size:11px;color:#9fb3d9}' +
     '#tdf .tdf-r0{color:#30d158}#tdf .tdf-r1{color:#ff9f0a}#tdf .tdf-r2{color:#ff453a}' +
@@ -456,14 +457,14 @@
   function buildUI() {
     if (!document.getElementById('tdf-css')) { var s = el('style'); s.id = 'tdf-css'; s.textContent = CSS; document.head.appendChild(s); }
     var root = el('div'); root.id = 'tdf';
-    var cv = el('canvas'); root.appendChild(cv);
+    var cv = el('canvas'), vw = el('div', 'vw'); vw.appendChild(cv);
     var tb = el('div', 'tb'); tb.appendChild(el('span', 'ttl', '3DF'));
     var chips = { sat: chip('🛰 Satelit', 'sat'), bld: chip('🏠 Domy', 'bld'), trk: chip('✈ Dráha', 'trk') };
     tb.appendChild(chips.sat); tb.appendChild(chips.bld); tb.appendChild(chips.trk);
     var retry = el('button', '', '↻ Domy'); retry.hidden = true; tb.appendChild(retry);
     var x = el('button', 'x', '✕'); x.onclick = close; tb.appendChild(x); root.appendChild(tb);
     var status = el('div', 'st', 'načítavam…'); root.appendChild(status);
-    var compass = el('div', 'cmp'); compass.appendChild(el('i')); compass.appendChild(el('b', '', 'N')); root.appendChild(compass);
+    var compass = el('div', 'cmp'); compass.appendChild(el('i')); compass.appendChild(el('b', '', 'N')); vw.appendChild(compass); root.appendChild(vw);
     var bt = el('div', 'bt'), flight = el('div'), hud = el('div', 'hud'), sum = el('div', 'sum');
     flight.hidden = true;
     var row = el('div', 'row'), play = el('button', '', '▶'), slider = el('input'); slider.type = 'range'; slider.min = 0; slider.max = 1; slider.step = 0.01; slider.value = 0;
@@ -477,7 +478,7 @@
     var leg = el('div', 'leg'); leg.innerHTML = 'Schematické domy bez striech: <i style="background:#d9d4c7"></i>výška z OSM <i style="background:#b7c2cf"></i>odhad. Dráha: <i style="background:#30d158"></i>OK <i style="background:#ff9f0a"></i>&lt;10 m <i style="background:#ff453a"></i>&lt;3 m od domu';
     bt.appendChild(flight); bt.appendChild(row2); bt.appendChild(leg); root.appendChild(bt);
     document.body.appendChild(root);
-    ui = { retry: retry, root: root, cv: cv, status: status, compass: compass, chips: chips, hud: hud, sum: sum, play: play, slider: slider, flight: flight, follow: follow, hm: hm, spd: spd };
+    ui = { vw: vw, retry: retry, root: root, cv: cv, status: status, compass: compass, chips: chips, hud: hud, sum: sum, play: play, slider: slider, flight: flight, follow: follow, hm: hm, spd: spd };
     play.onclick = function () { if (!st.track) return; if (!st.playing && st.pos >= st.track.pts.length - 1.01) st.pos = 0; st.playing = !st.playing; play.textContent = st.playing ? '⏸' : '▶'; };
     slider.oninput = function () { st.pos = +slider.value; placeDrone(); updateHud(); };
     var speeds = [1, 4, 16], si = 1; spd.onclick = function () { si = (si + 1) % speeds.length; st.speed = speeds[si]; spd.textContent = '×' + st.speed; }; st.speed = 4;
@@ -516,7 +517,7 @@
     st.camera = new THREE.PerspectiveCamera(55, 1, 1, 30000);
     st.scene.add(new THREE.AmbientLight(0xffffff, 1.35)); var sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(-300, 600, 250); st.scene.add(sun);
     st.cam = { az: Math.PI, el: 0.75, dist: st.S * 1.3, tx: 0, ty: 0, tz: 0 };
-    function resize() { var w = ui.root.clientWidth, h = ui.root.clientHeight; r.setSize(w, h, false); st.camera.aspect = w / h; st.camera.updateProjectionMatrix(); }
+    function resize() { var w = ui.vw.clientWidth, h = ui.vw.clientHeight; r.setSize(w, h, false); st.camera.aspect = w / h; st.camera.updateProjectionMatrix(); }
     st.onResize = resize; window.addEventListener('resize', resize); resize();
     refreshChips();
     // GPS bod a rádius doletu
