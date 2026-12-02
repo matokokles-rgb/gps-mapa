@@ -50,6 +50,7 @@
     return { c: c, g: g, W: W, H: H, fails: fails, total: total };
   }
   function setStatus(key, text, bad) {
+    if (!st) return;
     st.status[key] = { t: text, bad: !!bad };
     var parts = [];
     for (var k in st.status) parts.push((st.status[k].bad ? '⚠ ' : '') + st.status[k].t);
@@ -115,28 +116,53 @@
     var b = tags.building || 'yes', m = { house: 6, detached: 6, residential: 8, semidetached_house: 6, terrace: 6, apartments: 15, dormitory: 15, industrial: 8, warehouse: 8, retail: 6, commercial: 10, church: 12, chapel: 6, cathedral: 20, garage: 3, garages: 3, shed: 3, roof: 3, carport: 3, hut: 3, barn: 6, farm_auxiliary: 5, greenhouse: 4, school: 10, hospital: 14, office: 14, public: 10, civic: 10, hotel: 14 };
     return { h: m[b] || 7, est: true };
   }
-  async function overpass(q) {
-    var err = null;
-    for (var i = 0; i < OVERPASS.length; i++) {
-      try { return await (await getResp(OVERPASS[i] + '?data=' + encodeURIComponent(q))).json(); } catch (e) { err = e; }
-    }
-    throw err || new Error('Overpass nedostupný');
+  /* Overpass: vsetky servery naraz, prvy platny vyhra, kazdy ma casovy limit (aby appka nevisela) */
+  async function overpass(q, label) {
+    var urls = OVERPASS.map(function (h) { return h + '?data=' + encodeURIComponent(q); });
+    var cache = null; try { cache = await caches.open('tdf-v1'); } catch (e) {}
+    if (cache) { try { var hit = await cache.match(urls[0]); if (hit) return await hit.json(); } catch (e) {} }
+    var ctrls = [], t0 = Date.now(), tick = setInterval(function () { if (st) setStatus('bld', label + '… ' + Math.round((Date.now() - t0) / 1000) + ' s'); }, 1000);
+    try {
+      var json = await new Promise(function (resolve, reject) {
+        var left = urls.length, errs = [];
+        urls.forEach(function (u, i) {
+          var c = new AbortController(); ctrls.push(c);
+          var to = setTimeout(function () { c.abort(); }, 28000);
+          fetch(u, { signal: c.signal }).then(function (r) {
+            if (!r.ok) throw new Error(OVERPASS[i].split('/')[2] + ' ' + r.status);
+            return r.clone().json().then(function (j) { if (cache && i >= 0) { try { cache.put(urls[0], r); } catch (e) {} } return j; });
+          }).then(function (j) { clearTimeout(to); resolve(j); }, function (e) {
+            clearTimeout(to); errs.push(e.name === 'AbortError' ? OVERPASS[i].split('/')[2] + ' casovy limit' : e.message);
+            if (--left === 0) reject(new Error(errs.join('; ')));
+          });
+        });
+      });
+      return json;
+    } finally { clearInterval(tick); ctrls.forEach(function (c) { try { c.abort(); } catch (e) {} }); }
+  }
+  function ringsFrom(j, out) {
+    (j.elements || []).forEach(function (el) {
+      var tags = el.tags || {};
+      if (el.type === 'way' && el.geometry) out.push({ g: el.geometry, tags: tags });
+      else if (el.type === 'relation' && el.members) el.members.forEach(function (m) {
+        if (m.role === 'outer' && m.geometry && m.geometry.length > 3) out.push({ g: m.geometry, tags: tags });
+      });
+    });
   }
   async function loadBuildings() {
     setStatus('bld', 'domy…');
-    var S = st.S, r = Math.round(S * 1.42), la = st.lat.toFixed(5), lo = st.lon.toFixed(5);
-    var q = '[out:json][timeout:25];(way["building"](around:' + r + ',' + la + ',' + lo + ');relation["building"](around:' + r + ',' + la + ',' + lo + '););out geom 4000;';
-    var j = await overpass(q), rings = [];
-    (j.elements || []).forEach(function (el) {
-      var tags = el.tags || {};
-      if (el.type === 'way' && el.geometry) rings.push({ g: el.geometry, tags: tags });
-      else if (el.type === 'relation' && el.members) el.members.forEach(function (m) {
-        if (m.role === 'outer' && m.geometry && m.geometry.length > 3) rings.push({ g: m.geometry, tags: tags });
-      });
-    });
-    st.bData = rings;
-    buildBuildings();
+    ui.retry.hidden = true;
+    var S = st.S, nw = st.geo.toLL(-S, S), se = st.geo.toLL(S, -S), bb = [se[0], nw[1], nw[0], se[1]].map(function (v) { return v.toFixed(5); }).join(',');
+    var rings = [];
+    // 1. rychlo: iba samostatne budovy (ways)
+    var j = await overpass('[out:json][timeout:25];way["building"](' + bb + ');out geom 6000;', 'domy');
+    ringsFrom(j, rings); st.bData = rings.slice(); buildBuildings();
     setStatus('bld', st.buildings.length + ' domov ✓');
+    // 2. na pozadi: velke budovy zapisane ako relacie (doplnia sa, ak sa podari)
+    overpass('[out:json][timeout:25];relation["building"](' + bb + ');out geom 1500;', 'velke budovy').then(function (j2) {
+      if (!st) return; var more = []; ringsFrom(j2, more);
+      if (more.length) { st.bData = rings.concat(more); buildBuildings(); setStatus('bld', st.buildings.length + ' domov ✓'); }
+    }).catch(function () { if (st) setStatus('bld', st.buildings.length + ' domov ✓'); });
   }
   function buildBuildings() {
     if (st.bMesh) { st.scene.remove(st.bMesh); st.bMesh.geometry.dispose(); st.bMesh = null; }
@@ -427,6 +453,7 @@
     var tb = el('div', 'tb'); tb.appendChild(el('span', 'ttl', '3DF'));
     var chips = { sat: chip('🛰 Satelit', 'sat'), bld: chip('🏠 Domy', 'bld'), trk: chip('✈ Dráha', 'trk') };
     tb.appendChild(chips.sat); tb.appendChild(chips.bld); tb.appendChild(chips.trk);
+    var retry = el('button', '', '↻ Domy'); retry.hidden = true; tb.appendChild(retry);
     var x = el('button', 'x', '✕'); x.onclick = close; tb.appendChild(x); root.appendChild(tb);
     var status = el('div', 'st', 'načítavam…'); root.appendChild(status);
     var compass = el('div', 'cmp'); compass.appendChild(el('i')); compass.appendChild(el('b', '', 'N')); root.appendChild(compass);
@@ -443,7 +470,7 @@
     var leg = el('div', 'leg'); leg.innerHTML = 'Schematické domy bez striech: <i style="background:#d9d4c7"></i>výška z OSM <i style="background:#b7c2cf"></i>odhad. Dráha: <i style="background:#30d158"></i>OK <i style="background:#ff9f0a"></i>&lt;10 m <i style="background:#ff453a"></i>&lt;3 m od domu';
     bt.appendChild(flight); bt.appendChild(row2); bt.appendChild(leg); root.appendChild(bt);
     document.body.appendChild(root);
-    ui = { root: root, cv: cv, status: status, compass: compass, chips: chips, hud: hud, sum: sum, play: play, slider: slider, flight: flight, follow: follow, hm: hm, spd: spd };
+    ui = { retry: retry, root: root, cv: cv, status: status, compass: compass, chips: chips, hud: hud, sum: sum, play: play, slider: slider, flight: flight, follow: follow, hm: hm, spd: spd };
     play.onclick = function () { if (!st.track) return; if (!st.playing && st.pos >= st.track.pts.length - 1.01) st.pos = 0; st.playing = !st.playing; play.textContent = st.playing ? '⏸' : '▶'; };
     slider.oninput = function () { st.pos = +slider.value; placeDrone(); updateHud(); };
     var speeds = [1, 4, 16], si = 1; spd.onclick = function () { si = (si + 1) % speeds.length; st.speed = speeds[si]; spd.textContent = '×' + st.speed; }; st.speed = 4;
@@ -455,6 +482,7 @@
       fin.value = '';
     };
     demo.onclick = function () { setTrack(demoTrack(), 'ukážková dráha'); };
+    retry.onclick = function () { loadBuildings().catch(function (e) { setStatus('bld', 'domy: ' + e.message, true); ui.retry.hidden = false; }); };
     bindInput(cv);
   }
 
@@ -495,7 +523,7 @@
       st.ringLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints(ring), new THREE.LineBasicMaterial({ color: 0xffd60a })); st.scene.add(st.ringLine);
     }
     var p1 = loadSat().catch(function (e) { setStatus('sat', 'satelit: ' + e.message, true); });
-    var p2 = loadBuildings().catch(function (e) { setStatus('bld', 'domy: ' + e.message, true); });
+    var p2 = loadBuildings().catch(function (e) { setStatus('bld', 'domy: ' + e.message, true); ui.retry.hidden = false; });
     st.last = performance.now();
     (function loop(now) {
       if (!st) return; st.raf = requestAnimationFrame(loop);
