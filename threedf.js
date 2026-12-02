@@ -421,7 +421,7 @@
   }
 
   /* ---------- UI ---------- */
-  var CSS = '#tdf{position:fixed;inset:0;z-index:99999;background:#0b1220;color:#fff;font:14px -apple-system,Segoe UI,Roboto,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;display:flex;flex-direction:column}' +
+  var CSS = '#tdf{position:absolute;left:0;top:0;width:100%;height:100vh;height:100dvh;z-index:99999;background:#0b1220;color:#fff;font:14px -apple-system,Segoe UI,Roboto,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;display:flex;flex-direction:column}' +
     '#tdf .vw{position:relative;flex:1 1 auto;min-height:0;overflow:hidden}' +
     '#tdf canvas{position:absolute;inset:0;width:100%;height:100%;display:block}' +
     '#tdf .tb{flex:none;padding:max(8px,env(safe-area-inset-top)) 10px 6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;background:#0b1220}' +
@@ -438,7 +438,7 @@
     '#tdf .tdf-r0{color:#30d158}#tdf .tdf-r1{color:#ff9f0a}#tdf .tdf-r2{color:#ff453a}' +
     '#tdf .leg{font-size:11px;color:#9fb3d9;margin-top:4px}#tdf .leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 3px 0 8px;vertical-align:-1px}' +
     '#tdf[hidden],#tdf [hidden]{display:none!important}' +
-    'body.tdf-on>*:not(#tdf){visibility:hidden!important}';
+    'html.tdf-on,body.tdf-on{overflow:hidden!important;height:100%!important;margin:0!important;background:#0b1220!important}body.tdf-on>*:not(#tdf){display:none!important}';
   function el(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt) e.textContent = txt; return e; }
   function chip(label, key) { var b = el('button', '', label); b.onclick = function () { st.show[key] = !st.show[key]; applyShow(); }; b.dataset.k = key; return b; }
   function applyShow() {
@@ -478,7 +478,7 @@
     row2.appendChild(lab); row2.appendChild(demo);
     var leg = el('div', 'leg'); leg.innerHTML = 'Schematické domy bez striech: <i style="background:#d9d4c7"></i>výška z OSM <i style="background:#b7c2cf"></i>odhad. Dráha: <i style="background:#30d158"></i>OK <i style="background:#ff9f0a"></i>&lt;10 m <i style="background:#ff453a"></i>&lt;3 m od domu';
     bt.appendChild(flight); bt.appendChild(row2); bt.appendChild(leg); root.appendChild(bt);
-    document.body.appendChild(root); document.body.classList.add('tdf-on');
+    document.body.appendChild(root); document.body.classList.add('tdf-on');document.documentElement.classList.add('tdf-on');
     ui = { vw: vw, retry: retry, root: root, cv: cv, status: status, compass: compass, chips: chips, hud: hud, sum: sum, play: play, slider: slider, flight: flight, follow: follow, hm: hm, spd: spd };
     play.onclick = function () { if (!st.track) return; if (!st.playing && st.pos >= st.track.pts.length - 1.01) st.pos = 0; st.playing = !st.playing; play.textContent = st.playing ? '⏸' : '▶'; };
     slider.oninput = function () { st.pos = +slider.value; placeDrone(); updateHud(); };
@@ -553,7 +553,7 @@
     if (!st) return;
     cancelAnimationFrame(st.raf); window.removeEventListener('resize', st.onResize);
     try { st.scene.traverse(function (o) { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); st.renderer.dispose(); } catch (e) {}
-    if (ui && ui.root) ui.root.remove(); document.body.classList.remove('tdf-on'); ui = null; st = null;
+    if (ui && ui.root) ui.root.remove(); document.body.classList.remove('tdf-on');document.documentElement.classList.remove('tdf-on'); ui = null; st = null;
   }
   function attach(o) {
     o = o || {};
