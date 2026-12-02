@@ -33,9 +33,64 @@ const Relief = (() => {
     return { type: "Feature", geometry: { type: "LineString", coordinates: ring } };
   }
 
+  /* Stred 3D mapy: miesto dolet dronu, inak vyznacene miesto, inak moja poloha. */
   function point() {
-    const spot = (typeof marks !== "undefined" && marks) || (typeof lastSpot !== "undefined" && lastSpot) || me;
-    return me && me.lat ? me : spot;
+    if (typeof flight !== "undefined" && flight) return { lat: flight.lat, lon: flight.lon };
+    const spot = (typeof marks !== "undefined" && marks) || (typeof lastSpot !== "undefined" && lastSpot);
+    return spot && spot.lat ? spot : me;
+  }
+  const reach = () => (typeof flight !== "undefined" && flight ? flight.radius : 0);
+
+  function frame(animated) {
+    const spot = point();
+    if (!map || !spot) return;
+    const radius = reach();
+    if (radius) {
+      const high = radius * 1.25 / 110540, wide = radius * 1.25 / (111320 * Math.cos(spot.lat * Math.PI / 180));
+      map.fitBounds([[spot.lon - wide, spot.lat - high], [spot.lon + wide, spot.lat + high]],
+        { pitch: 70, bearing: 0, padding: { top: 70, bottom: 90, left: 10, right: 10 }, duration: animated ? 900 : 0, maxZoom: 17 });
+    } else {
+      map.easeTo({ center: [spot.lon, spot.lat], zoom: 14.2, pitch: 70, bearing: 0, duration: animated ? 900 : 0 });
+    }
+  }
+
+  /* ---- vysky vrchov: len kopce aspon 50 m nad miestom, velmi strucne ---- */
+  let peakMarks = [], peakKey = "", peakJob = 0;
+  async function loadPeaks() {
+    const spot = point();
+    if (!map || !spot || typeof Lookup === "undefined") return;
+    const span = Math.max(reach() * 1.3, 3000);
+    const key = `${spot.lat.toFixed(3)},${spot.lon.toFixed(3)},${Math.round(span)}`;
+    if (key === peakKey) return;
+    peakKey = key;
+    const mine = ++peakJob;
+    const zoom = 12;
+    const numbers = Lookup.tileNumbers(spot.lat, spot.lon, span, zoom).slice(0, 25);
+    const lists = await Promise.all(numbers.map(([x, y]) => Lookup.loadTile("vrch", x, y, { mountain_peak: [1] },
+      (features) => features.filter((f) => f.lines[0] && Number.isFinite(Number(f.ele)))
+        .map((f) => ({ name: f.name || "", lat: f.lines[0][0][0], lon: f.lines[0][0][1], ele: Number(f.ele) })), zoom)
+      .catch(() => [])));
+    if (mine !== peakJob || !map) return;
+    const ground = map.queryTerrainElevation([spot.lon, spot.lat]);
+    const base = Number.isFinite(ground) ? ground / exaggeration : null;
+    const flat = lists.flat().filter((p) => Lookup.distance(spot.lat, spot.lon, p.lat, p.lon) <= span);
+    const seen = new Map();
+    flat.forEach((p) => seen.set(`${p.lat.toFixed(4)},${p.lon.toFixed(4)}`, p));
+    let list = [...seen.values()];
+    if (base !== null) list = list.filter((p) => p.ele - base >= 50);
+    list.sort((a, b) => b.ele - a.ele);
+    const chosen = [];
+    list.forEach((p) => {                           // nie hustejsie ako 700 m a najviac 12
+      if (chosen.length < 12 && chosen.every((c) => Lookup.distance(c.lat, c.lon, p.lat, p.lon) > 700)) chosen.push(p);
+    });
+    peakMarks.forEach((m) => m.remove());
+    peakMarks = chosen.map((p) => {
+      const el = document.createElement("div");
+      el.className = "relief-peak";
+      el.innerHTML = `<b>${Math.round(p.ele)}</b><i></i>`;
+      el.addEventListener("click", (event) => { event.stopPropagation(); say(`${p.name || "Vrch"} · ${Math.round(p.ele)} m n. m.`); });
+      return new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat([p.lon, p.lat]).addTo(map);
+    });
   }
 
   function build(spot) {
@@ -52,7 +107,7 @@ const Relief = (() => {
         layers: [{ id: "sat", type: "raster", source: "sat" }],
         terrain: { source: "dem", exaggeration },
       },
-      center: [spot.lon, spot.lat], zoom: 14.2, pitch: 68, bearing: 0, maxPitch: 85, maxZoom: 18,
+      center: [spot.lon, spot.lat], zoom: 14.2, pitch: 70, bearing: 0, maxPitch: 85, maxZoom: 18,
       attributionControl: { compact: true }, pitchWithRotate: true, touchPitch: true,
     });
     map.on("load", () => {
@@ -65,6 +120,8 @@ const Relief = (() => {
       map.addLayer({ id: "range", type: "line", source: "range",
         paint: { "line-color": "#f5b342", "line-width": 2.5, "line-dasharray": [2, 2] } });
       refresh();
+      frame(false);
+      map.once("idle", loadPeaks);
     });
     map.on("error", () => say("Časť mapy sa nenačítala. Skontroluj signál."));
   }
@@ -82,7 +139,8 @@ const Relief = (() => {
     const spot = point();
     if (!map || !spot) { say("Poloha zatiaľ nie je známa."); return; }
     refresh();
-    map.easeTo({ center: [spot.lon, spot.lat], zoom: 14.2, pitch: 68, bearing: 0, duration: 900 });
+    frame(true);
+    loadPeaks();
     say("");
   }
 
@@ -100,7 +158,7 @@ const Relief = (() => {
     say("Načítavam 3D reliéf…");
     try { await load(); } catch (error) { say("3D knižnica sa nenačítala. Skús s internetom."); return; }
     if (!open) return;
-    if (!map) build(spot); else { map.resize(); recentre(); }
+    if (!map) build(spot); else { map.resize(); refresh(); frame(false); loadPeaks(); }
     setTimeout(() => say(""), 2500);
   }
 
@@ -115,7 +173,8 @@ const Relief = (() => {
     if (name === "relief-close") hide();
     if (name === "relief-here") recentre();
     if (name === "relief-north" && map) map.easeTo({ bearing: 0, pitch: map.getPitch(), duration: 500 });
-    if (name === "relief-flat" && map) map.easeTo({ pitch: map.getPitch() > 20 ? 0 : 68, duration: 600 });
+    if (name === "relief-tilt-up" && map) map.easeTo({ pitch: Math.min(85, map.getPitch() + 8), duration: 300 });
+    if (name === "relief-tilt-down" && map) map.easeTo({ pitch: Math.max(0, map.getPitch() - 8), duration: 300 });
     if (name === "relief-height") {
       const next = exaggeration >= 3 ? 1 : exaggeration + 0.75;
       setExaggeration(next);
