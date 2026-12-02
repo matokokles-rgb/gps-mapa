@@ -593,3 +593,23 @@ path.flow { stroke-dasharray: 3 19; animation: flow 1.3s linear infinite; }
   *, path.flow { animation: none !important; transition: none !important; }
   .splash { animation: splash-out .01s linear 2.4s forwards !important; }
 }
+
+/* ---------- 3DR: 3D reliéf ---------- */
+.relief-open { position: fixed; z-index: 10; left: calc(var(--safe-left) + 82px); bottom: calc(var(--safe-bottom) + 22px);
+  width: 62px; height: 58px; border-radius: 17px; font-size: 15px; font-weight: 800; letter-spacing: .8px;
+  color: var(--green); border-color: rgba(70, 220, 160, .6); }
+.compass-open:not([hidden]) ~ .relief-open { bottom: calc(var(--safe-bottom) + 88px); }
+.has-wind .relief-open { bottom: calc(var(--safe-bottom) + var(--dock, 0px) + 30px); }
+.has-wind .compass-open:not([hidden]) ~ .relief-open { bottom: calc(var(--safe-bottom) + var(--dock, 0px) + 96px); }
+.has-sheet .relief-open, .compass-on .relief-open, .relief-on .relief-open { display: none; }
+.relief { position: fixed; inset: 0; z-index: 26; background: #060d15; }
+#relief-map { position: absolute; inset: 0; touch-action: none; }
+.relief-top { position: absolute; z-index: 2; left: 10px; right: 10px; top: calc(var(--safe-top, 0px) + 10px);
+  display: flex; gap: 10px; align-items: center; pointer-events: none; }
+.relief-top > * { pointer-events: auto; }
+.relief-note { flex: 1; padding: 10px 14px; border-radius: 14px; font-size: 14px; min-height: 20px; }
+.relief-note:empty { visibility: hidden; }
+.relief-keys { position: absolute; z-index: 2; left: 10px; right: 10px; bottom: calc(var(--safe-bottom, 0px) + 18px);
+  display: flex; gap: 8px; }
+.relief-key { flex: 1; height: 48px; border-radius: 14px; font-size: 14px; font-weight: 700; color: var(--text); }
+.maplibregl-ctrl-attrib { font-size: 10px; }

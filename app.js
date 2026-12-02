@@ -237,7 +237,7 @@ const coordsRow = (lat, lon, big) => {
     + `<button class="icon-button" data-act="copy" data-text="${text}" aria-label="Kopírovať súradnice">${icon("copy")}</button></div>`;
 };
 
-const APP_VERSION = "3.10";        // rovnake cislo ako v sw.js
+const APP_VERSION = "3.11";        // rovnake cislo ako v sw.js
 document.querySelectorAll("[data-version]").forEach((box) => { box.textContent = `verzia ${APP_VERSION}`; });
 
 /* Tlacidlo pripnute na karte miesta (neodroluje sa): radius dronu presne z tychto suradnic. */
@@ -1693,6 +1693,10 @@ document.body.addEventListener("click", async (event) => {
   if (action === "compass-close") Compass.stop();
   if (action === "compass-near") Compass.zoom(1);
   if (action === "compass-far") Compass.zoom(-1);
+  if (action.startsWith("relief")) {
+    if (action === "relief") Compass.stop();
+    Relief.action(action, button);
+  }
   if (action.startsWith("peak")) {
     if (action === "peak") Compass.stop();
     Peak.action(action, button);                   // otvorenie musi byt hned po tuknuti, kvoli senzoru

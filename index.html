@@ -108,6 +108,22 @@
   </div>
 </div>
 
+<button id="relief-button" class="glass relief-open" data-act="relief" aria-label="3DR: 3D reliéf okolo mojej polohy">3DR</button>
+
+<div id="relief" class="relief" hidden>
+  <div id="relief-map"></div>
+  <div class="relief-top">
+    <button class="glass peak-key" data-act="relief-close" aria-label="Zavrieť 3DR"><svg class="icon"><use href="#i-close"/></svg></button>
+    <div id="relief-note" class="glass relief-note" aria-live="polite"></div>
+  </div>
+  <div class="relief-keys">
+    <button class="glass relief-key" data-act="relief-here">Poloha</button>
+    <button class="glass relief-key" data-act="relief-north">Sever</button>
+    <button class="glass relief-key" data-act="relief-flat">Zhora/Šikmo</button>
+    <button class="glass relief-key" data-act="relief-height">Výška</button>
+  </div>
+</div>
+
 <div id="peak" class="peak" hidden>
   <canvas id="peak-canvas" aria-label="Obzor s vrchmi. Potiahni na otočenie, ťukni na vrch."></canvas>
   <div id="peak-top" class="peak-top">
@@ -192,6 +208,7 @@
 <script src="app.js"></script>
 <script src="compass.js"></script>
 <script src="peak.js"></script>
+<script src="relief.js"></script>
 <script src="pilot.js"></script>
 </body>
 </html>
